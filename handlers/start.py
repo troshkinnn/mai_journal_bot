@@ -1,10 +1,10 @@
-from aiogram import F, Router
+from aiogram import Router
 from aiogram.filters import CommandStart
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonWebApp, Message, WebAppInfo
 
+from config import config
 from common.texts import get_text
 from db.queries import get_or_create_user, get_user_groups
-from kbds.inline_kbds import main_menu_kbds
 
 start_router = Router()
 
@@ -18,26 +18,19 @@ async def start_handler(message: Message, session):
         username=message.from_user.username,
     )
 
-    memberships = await get_user_groups(session, message.from_user.id)
+    await message.bot.set_chat_menu_button(
+        chat_id=message.chat.id,
+        menu_button=MenuButtonWebApp(text="Дневник МАИ", web_app=WebAppInfo(url=config.webapp_url))
+    )
 
+    memberships = await get_user_groups(session, message.from_user.id)
     if not memberships:
         await message.answer(get_text("welcome") + "\n\n" + get_text("no_group"))
         return
 
-    # MVP: пока у пользователя одна группа — берём первую
-    await message.answer(get_text("welcome"), reply_markup=main_menu_kbds())
-
-
-@start_router.callback_query(F.data == "menu:main")
-async def show_main_menu(callback: CallbackQuery, session):
-    memberships = await get_user_groups(session, callback.from_user.id)
-    if not memberships:
-        await callback.message.edit_text(get_text("no_group"))
-        await callback.answer()
-        return
-
-    await callback.message.edit_text(
-        get_text("main_menu_title", group_name=memberships[0].group.name if hasattr(memberships[0], "group") else ""),
-        reply_markup=main_menu_kbds(),
+    markup = InlineKeyboardMarkup(
+        inline_keyboard=[[
+            InlineKeyboardButton(text="Открыть Дневник МАИ", web_app=WebAppInfo(url=config.webapp_url))
+        ]]
     )
-    await callback.answer()
+    await message.answer(get_text("welcome"), reply_markup=markup)

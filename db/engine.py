@@ -1,18 +1,44 @@
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+import logging
+from sqlalchemy.ext.asyncio import (
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.orm import DeclarativeBase
 
-from config import config
-from db.models import Base
+logger = logging.getLogger(__name__)
 
-engine = create_async_engine(url=config.db_url, echo=False)
+# 1. Объявляем базовый класс моделей в самом начале файла
+class Base(DeclarativeBase):
+    pass
 
-session_maker = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+
+# 2. Подключение к SQLite через асинхронный драйвер aiosqlite
+DB_URL = "sqlite+aiosqlite:///./mai.db"
+
+engine = create_async_engine(
+    DB_URL,
+    echo=False,
+    future=True,
+)
+
+# 3. Фабрика сессий
+session_maker = async_sessionmaker(
+    bind=engine,
+    class_=AsyncSession,
+    expire_on_commit=False,
+)
 
 
+# 4. Функция инициализации таблиц
 async def create_db():
+    """Создаёт все таблицы в базе данных SQLite.
+    
+    Импорт db.models находится внутри функции, что полностью
+    исключает циклический импорт при старте приложения.
+    """
+    import db.models  # noqa: F401
+
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-
-
-async def drop_db():
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+    logger.info("Таблицы базы данных успешно созданы или проверены.")

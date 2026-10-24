@@ -213,6 +213,19 @@ async def get_homeworks(group_id: int, session: AsyncSession = Depends(get_db_se
             )
         )
     return homework_list
+    
+
+@router.delete("/homework/{hw_id}")
+async def delete_homework(hw_id: int, session: AsyncSession = Depends(get_db_session)):
+    hw = await session.get(Homework, hw_id)
+    if not hw:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Задание не найдено",
+        )
+    await session.delete(hw)
+    await session.commit()
+    return {"status": "ok"}
 
 
 # ================= ВЗАИМОПОМОЩЬ (P2P HELP) =================

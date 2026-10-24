@@ -76,6 +76,32 @@ mai_journal_bot/
 - Миграции не настроены — `create_db()` создаёт таблицы "как есть"
   (`Base.metadata.create_all`), для продакшна стоит добавить Alembic.
 
+## API
+
+Бэкенд (FastAPI) отдаёт REST API под префиксом `/api` для Telegram Mini App.
+Полный контракт (запросы, ответы, коды ошибок, модели, жизненный цикл заявок)
+описан в [`docs/API.md`](docs/API.md). Интерактивная документация доступна
+на `/docs` (Swagger) при запущенном сервере.
+
+| Метод | Путь | Назначение |
+|---|---|---|
+| GET | `/api/groups` | Список групп, поиск по названию |
+| POST | `/api/groups/sync-catalog` | Загрузить каталог групп с сайта МАИ |
+| POST | `/api/groups/find-or-create` | Найти группу или создать |
+| POST | `/api/user/select-group` | Привязать студента к группе |
+| GET | `/api/user/{telegram_id}/group` | Группа студента |
+| GET | `/api/schedule/{group_id}` | Расписание за период |
+| POST | `/api/schedule/sync/{group_id}` | Принудительное обновление расписания |
+| GET | `/api/subjects/{group_id}` | Предметы группы |
+| GET | `/api/homework/{group_id}` | Домашние задания группы |
+| GET / POST | `/api/help-requests` | Лента заявок / создание заявки |
+| GET | `/api/help-requests/my` | Заявки пользователя |
+| POST | `/api/help-requests/{id}/take` | Откликнуться на заявку |
+| PATCH | `/api/help-requests/{id}/status` | Сменить статус заявки |
+
+Ошибки возвращаются в формате `{"detail": "..."}`; основные коды: `401`, `403`,
+`404`, `409`, `422`, `500`, `502` (подробности и статус реализации в `docs/API.md`).
+
 ## Запуск
 
 ```bash

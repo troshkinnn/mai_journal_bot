@@ -2,6 +2,7 @@ import asyncio
 import logging
 import re
 import urllib.parse
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Set
 from bs4 import BeautifulSoup, Tag
@@ -53,6 +54,21 @@ RUS_MONTHS = {
     "янв": 1, "фев": 2, "мар": 3, "апр": 4, "май": 5, "мая": 5,
     "июн": 6, "июл": 7, "авг": 8, "сен": 9, "окт": 10, "ноя": 11, "дек": 12
 }
+
+# Ключевые слова аудитории. После слова не должна идти буква, иначе «СК» совпадёт
+# с началом фамилии «Скворцов», «каб» — с «Кабанов», «каф» — с «Кафтанов», «Берн» — с «Бернштейн».
+_ROOM_KEYWORDS = r"(?:Орш|ГУК|Берн|каф|каб|ауд|СК|Спорткомплекс)"
+# Номер аудитории: А-101, Б-637, 407, 12а.
+_ROOM_CODE = r"(?:[А-ЯA-Z]-\d{1,4}[А-Яа-яA-Za-z]?|\d{1,4}[А-Яа-яA-Za-z]?)"
+
+ROOM_REGEX = re.compile(
+    rf"\b(?:"
+    rf"{_ROOM_KEYWORDS}(?![А-Яа-яЁёA-Za-z])\.?(?:\s*{_ROOM_CODE}(?!\w))?"  # Орш. А-101, ГУК Б-339, каф. 919, СК
+    rf"|[А-ЯA-Z]-\d{{1,4}}(?!\w)"  # А-101
+    rf"|\d{{3,4}}[а-яА-Я]?(?!\w)"  # 407
+    rf")",
+    re.IGNORECASE,
+)
 
 
 def normalize_group_name(name: str) -> str:
@@ -132,17 +148,17 @@ def parse_flexible_date(date_text: str) -> Optional[tuple[str, int]]:
 
 
 def parse_after_time(after_time: str) -> tuple[Optional[str], Optional[str]]:
-    """Корректно разделяет строку на преподавателя и аудиторию (Орш. А-101, ГУК Б-339 и т.д.)."""
+    """Разделяет строку после времени занятия на (преподаватель, аудитория).
+
+    Примеры: «Иванов И.И. Орш. А-101», «ВАСЯГИНА ТАТЬЯНА ГУК Б-339», «Скворцов А.А. каф. 919».
+    Ключевые слова аудитории (Орш, ГУК, каф, СК и т. д.) распознаются только как целые слова,
+    поэтому фамилии «Скворцов», «Кабанов», «Кафтанов», «Бернштейн» аудиторией не считаются.
+    """
     clean_after = " ".join(after_time.strip(" ,-–—\t\r\n").split())
     if not clean_after:
         return None, None
 
-    # Поиск шаблона аудитории в МАИ (Орш. А-101, ГУК Б-339, Берн., каф., каб., ауд., СК, Спорткомплекс, Б-637, 407)
-    room_match = re.search(
-        r"\b((?:Орш\.?|ГУК|Берн\.?|каф\.?|каб\.?|ауд\.?|СК|Спорткомплекс)\s*[\w\d.-]*|[А-ЯA-Z]-\d+|\d{3,4}[а-яА-Я]?)\b",
-        clean_after,
-        re.IGNORECASE
-    )
+    room_match = ROOM_REGEX.search(clean_after)
 
     room = None
     teacher = None
@@ -279,31 +295,57 @@ def parse_mai_schedule(html: str) -> List[Dict]:
     return lessons
 
 
+@dataclass
+class SemesterFetch:
+    """Результат загрузки расписания семестра.
+
+    status:
+      "ok"               — группа найдена, недели обработаны (проверьте failed_weeks);
+      "group_not_found"  — сайт ответил, но такой группы в расписании нет;
+      "site_unavailable" — не удалось получить ни одной страницы (сеть, таймаут, не-200).
+    failed_weeks — недели, которые скачать не удалось. Расписание считается полным
+    только при status == "ok" и пустом failed_weeks.
+    """
+    lessons: List[Dict]
+    failed_weeks: List[int] = field(default_factory=list)
+    status: str = "ok"
+
+
 async def fetch_schedule_for_week(
     client: httpx.AsyncClient,
     group_name: str,
     week: int,
     sem: asyncio.Semaphore,
-) -> List[Dict]:
+) -> Optional[List[Dict]]:
+    """Скачивает одну неделю.
+
+    Возвращает None, если неделю скачать не удалось (ошибка сети, таймаут, статус не 200,
+    ошибка разбора). Пустой список означает, что неделя загружена, но занятий на ней нет.
+    """
     params = {"group": group_name, "week": str(week)}
     async with sem:
         try:
             await asyncio.sleep(0.04)
             res = await client.get(MAI_SCHEDULE_URL, params=params)
-            if res.status_code == 200 and "groups.php" not in str(res.url):
-                return parse_mai_schedule(res.text)
+            if res.status_code != 200:
+                logger.warning(f"Неделя {week} для {group_name}: статус ответа {res.status_code}")
+                return None
+            if "groups.php" in str(res.url):
+                return []
+            return parse_mai_schedule(res.text)
         except Exception as e:
-            logger.debug(f"Ошибка недели {week} для {group_name}: {e}")
-        return []
+            logger.warning(f"Ошибка недели {week} для {group_name}: {e!r}")
+            return None
 
 
-async def fetch_full_semester_schedule(group_name: str) -> List[Dict]:
-    """Скачивает расписание на все недели семестра."""
+async def fetch_semester_schedule(group_name: str) -> SemesterFetch:
+    """Скачивает расписание на все недели семестра и сообщает, какие недели не скачались."""
     clean_group = normalize_group_name(group_name)
     logger.info(f"Запрос расписания для группы {clean_group} через {MAI_SCHEDULE_URL}...")
 
     semaphore = asyncio.Semaphore(4)
-    all_lessons = []
+    all_lessons: List[Dict] = []
+    failed_weeks: List[int] = []
 
     async with httpx.AsyncClient(
         timeout=15.0,
@@ -317,21 +359,32 @@ async def fetch_full_semester_schedule(group_name: str) -> List[Dict]:
             pass
 
         current_week = get_current_academic_week()
-        probe_weeks = [current_week, 6, 1, 2]
+        probe_weeks = list(dict.fromkeys([current_week, 6, 1, 2]))
         main_html = None
+        probe_week = None
+        probe_errors = 0
 
         for pw in probe_weeks:
             try:
                 res = await client.get(MAI_SCHEDULE_URL, params={"group": clean_group, "week": str(pw)})
-                if res.status_code == 200 and "groups.php" not in str(res.url):
-                    main_html = res.text
-                    break
             except Exception:
+                probe_errors += 1
                 continue
+            if res.status_code != 200:
+                probe_errors += 1
+                continue
+            if "groups.php" in str(res.url):
+                continue
+            main_html = res.text
+            probe_week = pw
+            break
 
         if not main_html:
+            if probe_errors:
+                logger.warning(f"Сайт МАИ недоступен при запросе расписания группы {clean_group}.")
+                return SemesterFetch([], status="site_unavailable")
             logger.warning(f"Группа {clean_group} отсутствует в расписании МАИ.")
-            return []
+            return SemesterFetch([], status="group_not_found")
 
         first_week_lessons = parse_mai_schedule(main_html)
         logger.info(f"На проверенной неделе успешно найдено занятий: {len(first_week_lessons)}")
@@ -344,14 +397,20 @@ async def fetch_full_semester_schedule(group_name: str) -> List[Dict]:
         if not available_weeks:
             available_weeks = set(range(1, 19))
 
+        # Неделю, по которой уже получена страница, повторно не запрашиваем.
+        weeks_to_fetch = sorted(available_weeks - {probe_week})
+
         logger.info(f"Найдено {len(available_weeks)} учебных недель для {clean_group}. Скачивание...")
         tasks = [
             fetch_schedule_for_week(client, clean_group, w, semaphore)
-            for w in sorted(list(available_weeks))
+            for w in weeks_to_fetch
         ]
         week_results = await asyncio.gather(*tasks)
-        for lessons_batch in week_results:
-            all_lessons.extend(lessons_batch)
+        for week, lessons_batch in zip(weeks_to_fetch, week_results):
+            if lessons_batch is None:
+                failed_weeks.append(week)
+            else:
+                all_lessons.extend(lessons_batch)
 
     unique_lessons = []
     seen = set()
@@ -361,8 +420,22 @@ async def fetch_full_semester_schedule(group_name: str) -> List[Dict]:
             seen.add(key)
             unique_lessons.append(l)
 
-    logger.info(f"✅ Для группы {clean_group} успешно собрано {len(unique_lessons)} пар на семестр.")
-    return unique_lessons
+    if failed_weeks:
+        logger.warning(
+            f"Для группы {clean_group} не скачаны недели {failed_weeks}; "
+            f"собрано {len(unique_lessons)} пар (расписание неполное)."
+        )
+    else:
+        logger.info(f"✅ Для группы {clean_group} успешно собрано {len(unique_lessons)} пар на семестр.")
+    return SemesterFetch(unique_lessons, failed_weeks)
+
+
+async def fetch_full_semester_schedule(group_name: str) -> List[Dict]:
+    """Совместимая обёртка: возвращает только занятия, без признака неполной загрузки.
+
+    Для проверки полноты используйте fetch_semester_schedule().
+    """
+    return (await fetch_semester_schedule(group_name)).lessons
 
 
 def extract_groups_from_html(html: str) -> Set[str]:

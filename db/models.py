@@ -1,137 +1,110 @@
-import datetime
+from datetime import datetime
+from sqlalchemy import (
+    BigInteger,
+    Column,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+)
+from sqlalchemy.orm import relationship, synonym
 
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
-from sqlalchemy import BigInteger, String, Integer, Date, DateTime, ForeignKey, Boolean, Text
-
-
-class Base(DeclarativeBase):
-    pass
-
-
-class User(Base):
-    """Любой пользователь бота (студент, представитель группы, создатель)."""
-    __tablename__ = "users"
-
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)  # Telegram ID
-    username: Mapped[str | None] = mapped_column(String, nullable=True)
-    full_name: Mapped[str] = mapped_column(String)
-    is_owner: Mapped[bool] = mapped_column(Boolean, default=False)  # создатель бота
-    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=datetime.datetime.utcnow)
-
-    memberships: Mapped[list["GroupMember"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+from db.engine import Base
 
 
 class Group(Base):
-    """Учебная группа (в будущем — сущность масштабируется на весь вуз)."""
     __tablename__ = "groups"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    name: Mapped[str] = mapped_column(String, unique=True)  # напр. "М3О-119Б-24"
-    faculty: Mapped[str | None] = mapped_column(String, nullable=True)
-    course: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    invite_code: Mapped[str | None] = mapped_column(String, unique=True, nullable=True)
-    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=datetime.datetime.utcnow)
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(64), unique=True, nullable=False)
 
-    members: Mapped[list["GroupMember"]] = relationship(back_populates="group", cascade="all, delete-orphan")
-    subjects: Mapped[list["Subject"]] = relationship(back_populates="group", cascade="all, delete-orphan")
+    lessons = relationship("Lesson", back_populates="group", cascade="all, delete-orphan")
+    subjects = relationship("Subject", back_populates="group", cascade="all, delete-orphan")
+    students = relationship("Student", back_populates="group")
 
 
-class GroupMember(Base):
-    """Связь пользователь <-> группа + роль внутри группы."""
-    __tablename__ = "group_members"
+class Student(Base):
+    __tablename__ = "students"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"))
-    group_id: Mapped[int] = mapped_column(Integer, ForeignKey("groups.id", ondelete="CASCADE"))
-    # 'student' | 'zam_starosty' | 'starosta' | 'curator'
-    role: Mapped[str] = mapped_column(String, default="student")
-    joined_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=datetime.datetime.utcnow)
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    telegram_id = Column(BigInteger, unique=True, nullable=False, index=True)
+    group_id = Column(Integer, ForeignKey("groups.id"), nullable=True)
+    username = Column(String(64), nullable=True)
+    full_name = Column(String(128), nullable=False, default="Студент МАИ")
+    role = Column(String(32), default="student")  # student, headman, admin
 
-    user: Mapped["User"] = relationship(back_populates="memberships")
-    group: Mapped["Group"] = relationship(back_populates="members")
+    # Синоним для совместимости со старыми запросами к User/GroupMember
+    user_id = synonym("telegram_id")
+
+    group = relationship("Group", back_populates="students")
 
 
 class Subject(Base):
-    """Предмет внутри группы: актуальные ФИО преподавателя, кабинет и т.д."""
     __tablename__ = "subjects"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    group_id: Mapped[int] = mapped_column(Integer, ForeignKey("groups.id", ondelete="CASCADE"))
-    name: Mapped[str] = mapped_column(String)
-    teacher_name: Mapped[str | None] = mapped_column(String, nullable=True)
-    room: Mapped[str | None] = mapped_column(String, nullable=True)
-    teacher_contact: Mapped[str | None] = mapped_column(String, nullable=True)
-    updated_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=datetime.datetime.utcnow)
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    group_id = Column(Integer, ForeignKey("groups.id"), nullable=False)
+    name = Column(String(150), nullable=False)
+    teacher = Column(String(128), nullable=True)
 
-    group: Mapped["Group"] = relationship(back_populates="subjects")
-    homeworks: Mapped[list["Homework"]] = relationship(back_populates="subject", cascade="all, delete-orphan")
-    materials: Mapped[list["Material"]] = relationship(back_populates="subject", cascade="all, delete-orphan")
-    events: Mapped[list["StudyEvent"]] = relationship(back_populates="subject", cascade="all, delete-orphan")
+    group = relationship("Group", back_populates="subjects")
+    homeworks = relationship("Homework", back_populates="subject", cascade="all, delete-orphan")
+    help_requests = relationship("HelpRequest", back_populates="subject")
+
+
+class Lesson(Base):
+    __tablename__ = "lessons"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    group_id = Column(Integer, ForeignKey("groups.id"), nullable=False)
+
+    date = Column(String(10), nullable=False)        # "YYYY-MM-DD"
+    day_of_week = Column(Integer, nullable=False)    # 0 (пн) .. 5 (сб)
+    time_start = Column(String(5), nullable=False)   # "09:00"
+    time_end = Column(String(5), nullable=False)     # "10:30"
+
+    name = Column(String(150), nullable=False)
+    lesson_type = Column(String(32), nullable=True)  # "ЛК", "ПЗ", "ЛР"
+    room = Column(String(32), nullable=True)         # "314", "каф. 801"
+    teacher_name = Column(String(128), nullable=True)
+
+    # Синоним поля name для совместимости со старыми запросами
+    title = synonym("name")
+
+    group = relationship("Group", back_populates="lessons")
 
 
 class Homework(Base):
-    """Домашнее задание по предмету."""
     __tablename__ = "homeworks"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    group_id: Mapped[int] = mapped_column(Integer, ForeignKey("groups.id", ondelete="CASCADE"))
-    subject_id: Mapped[int] = mapped_column(Integer, ForeignKey("subjects.id", ondelete="CASCADE"))
-    text: Mapped[str] = mapped_column(Text)
-    deadline: Mapped[datetime.date | None] = mapped_column(Date, nullable=True)
-    created_by: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"))
-    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=datetime.datetime.utcnow)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    subject_id = Column(Integer, ForeignKey("subjects.id"), nullable=False)
+    text = Column(Text, nullable=False)
+    deadline = Column(String(20), nullable=True)
 
-    subject: Mapped["Subject"] = relationship(back_populates="homeworks")
-
-
-class Material(Base):
-    """Методический материал: лекция, методичка, ссылка на файл/облако и т.д."""
-    __tablename__ = "materials"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    group_id: Mapped[int] = mapped_column(Integer, ForeignKey("groups.id", ondelete="CASCADE"))
-    subject_id: Mapped[int] = mapped_column(Integer, ForeignKey("subjects.id", ondelete="CASCADE"))
-    title: Mapped[str] = mapped_column(String)
-    description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # 'lecture' | 'seminar' | 'methodichka' | 'other'
-    material_type: Mapped[str] = mapped_column(String, default="other")
-    file_id: Mapped[str | None] = mapped_column(String, nullable=True)  # telegram file_id
-    url: Mapped[str | None] = mapped_column(String, nullable=True)      # внешняя ссылка
-    created_by: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"))
-    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=datetime.datetime.utcnow)
-
-    subject: Mapped["Subject"] = relationship(back_populates="materials")
-
-
-class StudyEvent(Base):
-    """Контрольные точки: экзамен, зачёт, КР, РГР и т.д."""
-    __tablename__ = "study_events"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    group_id: Mapped[int] = mapped_column(Integer, ForeignKey("groups.id", ondelete="CASCADE"))
-    subject_id: Mapped[int] = mapped_column(Integer, ForeignKey("subjects.id", ondelete="CASCADE"))
-    # 'exam' | 'test' | 'kr' | 'rgr' | 'other'
-    event_type: Mapped[str] = mapped_column(String, default="other")
-    title: Mapped[str] = mapped_column(String)
-    date: Mapped[datetime.date] = mapped_column(Date)
-    description: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_by: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"))
-    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=datetime.datetime.utcnow)
-
-    subject: Mapped["Subject"] = relationship(back_populates="events")
+    subject = relationship("Subject", back_populates="homeworks")
 
 
 class HelpRequest(Base):
-    """Запрос помощи по теме/ДЗ от одногруппника (социальная функция)."""
     __tablename__ = "help_requests"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    group_id: Mapped[int] = mapped_column(Integer, ForeignKey("groups.id", ondelete="CASCADE"))
-    subject_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("subjects.id"), nullable=True)
-    homework_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("homeworks.id"), nullable=True)
-    author_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"))
-    question: Mapped[str] = mapped_column(Text)
-    # 'open' | 'answered' | 'closed'
-    status: Mapped[str] = mapped_column(String, default="open")
-    created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=datetime.datetime.utcnow)
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    author_id = Column(BigInteger, nullable=False)
+    author_username = Column(String(64), nullable=True)
+    author_name = Column(String(128), nullable=False)
+    course = Column(Integer, nullable=False)
+    subject_id = Column(Integer, ForeignKey("subjects.id"), nullable=False)
+    topic = Column(String(200), nullable=False)
+    description = Column(Text, nullable=False)
+    status = Column(String(32), default="open")       # open, in_progress, closed
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    subject = relationship("Subject", back_populates="help_requests")
+
+
+# ================= АЛИАСЫ ДЛЯ СОВМЕСТИМОСТИ =================
+# Позволяют db/queries.py и хэндлерам бота работать со старыми именами:
+User = Student
+GroupMember = Student
+StudyEvent = Lesson

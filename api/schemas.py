@@ -96,3 +96,20 @@ class HelpTakePayload(BaseModel):
     helper_id: int
     helper_username: Optional[str] = None
     helper_name: str
+
+
+class HomeworkCreate(BaseModel):
+    group_id: int
+    subject_id: int
+    text: str
+    deadline: Optional[str] = None  # Формат: YYYY-MM-DD
+
+class HomeworkRead(BaseModel):
+    id: int
+    subject_id: int
+    subject_name: Optional[str] = None
+    text: str
+    deadline: Optional[str] = None
+
+    class Config:
+        from_attributes = True

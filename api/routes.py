@@ -14,6 +14,7 @@ from api.schemas import (
     HelpRequestCreate,
     HelpRequestRead,
     HelpTakePayload,
+    HomeworkCreate,
     HomeworkRead,
     LessonRead,
     StatusUpdate,
@@ -190,6 +191,39 @@ async def get_subjects(group_id: int, session: AsyncSession = Depends(get_db_ses
     stmt = select(Subject).where(Subject.group_id == group_id).order_by(Subject.name.asc())
     result = await session.execute(stmt)
     return result.scalars().all()
+
+
+@router.post("/homework", response_model=HomeworkRead)
+async def create_homework(
+    payload: HomeworkCreate,
+    session: AsyncSession = Depends(get_db_session),
+):
+    # 1. Проверяем, существует ли вообще такой предмет (некий edge-case)
+    stmt_subj = select(Subject.name).where(Subject.id == payload.subject_id)
+    subj_name = (await session.execute(stmt_subj)).scalar_one_or_none()
+    if not subj_name:
+        raise HTTPException(status_code=404, detail="Предмет не найден")
+
+    # 2. Создаем объект домашнего задания для базы данных
+    new_hw = Homework(
+        subject_id=payload.subject_id,
+        text=payload.text,
+        deadline=payload.deadline, # База примет строку или дату
+    )
+    
+    session.add(new_hw)
+    await session.commit()      # Сохраняем в файл mai.db
+    await session.refresh(new_hw) # Получаем сгенерированный базой id
+
+    # 3. Возвращаем фронтенду красивый ответ в формате HomeworkRead
+    return HomeworkRead(
+        id=new_hw.id,
+        subject_id=new_hw.subject_id,
+        subject_name=subj_name,
+        text=new_hw.text,
+        deadline=str(new_hw.deadline) if new_hw.deadline else None,
+    )
+
 
 
 @router.get("/homework/{group_id}", response_model=List[HomeworkRead])
@@ -456,29 +490,48 @@ async def update_request_status(
     body: StatusUpdate,
     session: AsyncSession = Depends(get_db_session),
 ):
-    # Скрывать заявки могут только модераторы (через бота), автор этот статус ни ставить, ни снимать не может
+    # Правило 1: Пользователь не может вручную выставить статус "removed" (это только для админов)
     if body.status == HELP_STATUS_REMOVED:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Недопустимый статус",
         )
-    stmt = (
-        update(HelpRequest)
-        .where(
-            HelpRequest.id == request_id,
-            HelpRequest.author_id == body.user_id,
-            HelpRequest.status != HELP_STATUS_REMOVED,
-        )
-        .values(status=body.status)
-    )
-    res = await session.execute(stmt)
-    await session.commit()
-    if res.rowcount == 0:
+        
+    # Сначала достаем саму заявку, чтобы проверить её текущее состояние
+    stmt = select(HelpRequest).where(HelpRequest.id == request_id)
+    req = (await session.execute(stmt)).scalar_one_or_none()
+    
+    if not req:
+        raise HTTPException(status_code=404, detail="Заявка не найдена")
+        
+    # Правило 2: Если заявка уже скрыта модератором (removed), её состояние заморожено
+    if req.status == HELP_STATUS_REMOVED:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Заявка не найдена, скрыта модератором или принадлежит другому пользователю",
+            detail="Заявка скрыта модератором и недоступна для изменения",
         )
+        
+    # Правило 3: Изменять статус может ТОЛЬКО её автор ( body.user_id )
+    if req.author_id != body.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Вы не являетесь автором этой заявки",
+        )
+
+    # Смена статусов (валидируем переходы)
+    # Допустимые статусы от фронтенда: "open" (вернуть в поиск), "closed" (решено)
+    if body.status not in ["open", "closed"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Неизвестный статус: {body.status}",
+        )
+
+    # Если проверки прошлись — обновляем статус в базе данных
+    req.status = body.status
+    await session.commit()
+    
     return {"status": "ok", "new_status": body.status}
+
 
 
 routes = router

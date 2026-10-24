@@ -1,0 +1,103 @@
+"""Модерация заявок взаимопомощи прямо в боте (только для основателей из OWNER_IDS).
+
+- Новая заявка приходит основателям с кнопками «Скрыть» / «Оставить» (см. services/moderation.py).
+- /requests показывает последние активные заявки с кнопкой «Скрыть».
+Скрытая заявка получает статус "removed": пропадает из ленты, откликнуться на неё нельзя.
+"""
+
+import logging
+
+from aiogram import F, Router
+from aiogram.filters import Command
+from aiogram.types import CallbackQuery, Message
+
+from common.access import is_bot_owner
+from db.queries import HELP_STATUS_REMOVED, get_help_request, list_active_help_requests, remove_help_request
+from services.moderation import (
+    CB_HIDE,
+    CB_KEEP,
+    format_request_text,
+    moderation_keyboard,
+    notify_author_removed,
+)
+
+logger = logging.getLogger(__name__)
+
+help_request_router = Router()
+
+
+@help_request_router.message(Command("requests"))
+async def list_requests(message: Message, session):
+    """/requests — последние открытые и взятые в работу заявки."""
+    if not is_bot_owner(message.from_user.id):
+        return
+
+    rows = await list_active_help_requests(session, limit=10)
+    if not rows:
+        await message.answer("Активных заявок нет.")
+        return
+
+    for req, subject_name in rows:
+        await message.answer(
+            format_request_text(
+                request_id=req.id,
+                author_id=req.author_id,
+                author_name=req.author_name,
+                author_username=req.author_username,
+                course=req.course,
+                subject_name=subject_name,
+                topic=req.topic,
+                description=req.description,
+                status=req.status,
+                title="📋 <b>Заявка</b>",
+            ),
+            reply_markup=moderation_keyboard(req.id, with_keep=False),
+        )
+
+
+async def _finish(callback: CallbackQuery, note: str) -> None:
+    """Дописывает итог к сообщению и убирает кнопки."""
+    msg = callback.message
+    if isinstance(msg, Message):
+        try:
+            await msg.edit_text(f"{msg.html_text}\n\n{note}", reply_markup=None)
+        except Exception as e:
+            logger.warning("Не удалось обновить сообщение модерации: %r", e)
+
+
+@help_request_router.callback_query(F.data.startswith(f"{CB_HIDE}:") | F.data.startswith(f"{CB_KEEP}:"))
+async def moderate_request(callback: CallbackQuery, session):
+    if not is_bot_owner(callback.from_user.id):
+        await callback.answer("Недостаточно прав.", show_alert=True)
+        return
+
+    action, _, raw_id = (callback.data or "").rpartition(":")
+    try:
+        request_id = int(raw_id)
+    except ValueError:
+        await callback.answer("Некорректные данные.", show_alert=True)
+        return
+
+    moderator = callback.from_user.full_name
+
+    if action == CB_KEEP:
+        await _finish(callback, f"✅ Оставлена ({moderator})")
+        await callback.answer("Заявка оставлена.")
+        return
+
+    req = await get_help_request(session, request_id)
+    if not req:
+        await _finish(callback, "⚠️ Заявка не найдена (возможно, удалена).")
+        await callback.answer("Заявка не найдена.", show_alert=True)
+        return
+
+    author_id, topic = req.author_id, req.topic
+    if not await remove_help_request(session, request_id):
+        await _finish(callback, "ℹ️ Уже скрыта.")
+        await callback.answer("Заявка уже скрыта.")
+        return
+
+    await notify_author_removed(callback.bot, author_id, topic)
+    logger.info("Заявка #%s скрыта модератором %s (%s)", request_id, callback.from_user.id, HELP_STATUS_REMOVED)
+    await _finish(callback, f"🚫 Скрыта ({moderator})")
+    await callback.answer("Заявка скрыта.")

@@ -17,17 +17,48 @@ from fastapi.staticfiles import StaticFiles
 from api.routes import router as api_router
 from config import config
 from db.engine import create_db, session_maker
-from handlers.admin import admin_router
-from handlers.start import start_router
+from handlers import routers as bot_routers
 from middlewares.db import DataBaseSession
 from services.schedule_sync import sync_all_groups_nightly, sync_mai_groups_catalog
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+BOT_RETRY_DELAY = 30  # секунд между попытками подключиться к Telegram
+
 bot = Bot(token=config.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 dp = Dispatcher(storage=MemoryStorage())
 scheduler = AsyncIOScheduler(timezone="Europe/Moscow")
+
+# Регистрация роутеров и middleware не требует сети, поэтому делается
+# при импорте модуля, а не в lifespan (иначе повторный запуск lifespan
+# упадёт с "Router is already attached").
+dp.update.middleware(DataBaseSession(session_pool=session_maker))
+for _router in bot_routers:
+    dp.include_router(_router)
+
+
+async def run_bot() -> None:
+    """Запуск бота, не блокирующий HTTP-сервер.
+
+    При недоступности api.telegram.org логирует предупреждение и повторяет
+    попытку через BOT_RETRY_DELAY секунд; веб-интерфейс при этом работает.
+    """
+    while True:
+        try:
+            await bot.delete_webhook(drop_pending_updates=True)
+            logger.info("Telegram-бот запущен (polling).")
+            # handle_signals=False: сигналы остаются за uvicorn
+            await dp.start_polling(bot, handle_signals=False, close_bot_session=False)
+            return
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning(
+                "Telegram API недоступен (%s: %s). Веб-сервер продолжает работу, повтор через %s с.",
+                type(e).__name__, e, BOT_RETRY_DELAY,
+            )
+            await asyncio.sleep(BOT_RETRY_DELAY)
 
 
 @asynccontextmanager
@@ -36,15 +67,19 @@ async def lifespan(app: FastAPI):
     await create_db()
     logger.info("База данных инициализирована.")
 
-    # 2. Фоновое наполнение каталога групп МАИ
-    asyncio.create_task(sync_mai_groups_catalog())
+    if not config.owner_ids:
+        logger.warning("OWNER_IDS пуст: админ-команды бота (/new_group и др.) будут игнорироваться.")
+    if not config.webapp_url.startswith("https://"):
+        logger.warning(
+            "WEBAPP_URL (%s) не HTTPS: Telegram не откроет Mini App. Используй ngrok/Cloudflare Tunnel.",
+            config.webapp_url,
+        )
 
-    # 3. Настройка Telegram-бота
-    dp.update.middleware(DataBaseSession(session_pool=session_maker))
-    dp.include_router(admin_router)
-    dp.include_router(start_router)
-    await bot.delete_webhook(drop_pending_updates=True)
-    polling_task = asyncio.create_task(dp.start_polling(bot))
+    # 2. Фоновое наполнение каталога групп МАИ (ссылку храним, чтобы задачу не собрал GC)
+    catalog_task = asyncio.create_task(sync_mai_groups_catalog())
+
+    # 3. Telegram-бот в фоне
+    polling_task = asyncio.create_task(run_bot())
 
     # 4. Фоновый планировщик ночного обновления расписания (03:30 MSK)
     scheduler.add_job(
@@ -59,13 +94,24 @@ async def lifespan(app: FastAPI):
     yield
 
     # Остановка сервисов
-    scheduler.shutdown(wait=False)
-    polling_task.cancel()
     try:
-        await polling_task
-    except asyncio.CancelledError:
-        pass
-    await bot.session.close()
+        scheduler.shutdown(wait=False)
+    except Exception as e:
+        logger.warning("Ошибка остановки планировщика: %s", e)
+
+    for task in (polling_task, catalog_task):
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            logger.warning("Фоновая задача завершилась с ошибкой: %s", e)
+
+    try:
+        await bot.session.close()
+    except Exception as e:
+        logger.warning("Не удалось корректно закрыть сессию бота: %s", e)
     logger.info("Сервер и сервисы остановлены.")
 
 
@@ -74,10 +120,12 @@ app = FastAPI(title="Дневник МАИ API", lifespan=lifespan)
 # Эндпоинты используют бота через request.app.state.bot (импорт main в routes дал бы циклическую зависимость)
 app.state.bot = bot
 
+# Авторизация идёт через заголовок Authorization (tma <initData>), а не куки,
+# поэтому allow_credentials не нужен (и несовместим с allow_origins=["*"]).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )

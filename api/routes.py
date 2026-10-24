@@ -7,6 +7,8 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from common.security import verify_telegram_auth
+
 
 from api.schemas import (
     GroupCreate,
@@ -197,6 +199,7 @@ async def get_subjects(group_id: int, session: AsyncSession = Depends(get_db_ses
 async def create_homework(
     payload: HomeworkCreate,
     session: AsyncSession = Depends(get_db_session),
+    tg_data: dict = Depends(verify_telegram_auth),
 ):
     # 1. Проверяем, существует ли вообще такой предмет (некий edge-case)
     stmt_subj = select(Subject.name).where(Subject.id == payload.subject_id)
@@ -489,6 +492,7 @@ async def update_request_status(
     request_id: int,
     body: StatusUpdate,
     session: AsyncSession = Depends(get_db_session),
+    tg_data: dict = Depends(verify_telegram_auth),
 ):
     # Правило 1: Пользователь не может вручную выставить статус "removed" (это только для админов)
     if body.status == HELP_STATUS_REMOVED:

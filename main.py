@@ -30,6 +30,22 @@ dp = Dispatcher(storage=MemoryStorage())
 scheduler = AsyncIOScheduler(timezone="Europe/Moscow")
 
 
+async def run_bot() -> None:
+    """Запуск Telegram-бота. Сбой сети не должен ронять HTTP-сервер."""
+    try:
+        await bot.delete_webhook(drop_pending_updates=True)
+        await dp.start_polling(bot)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.warning(
+            "⚠️ Не удалось подключиться к Telegram API (%s: %s). "
+            "Бот отключён, веб-интерфейс продолжает работать.",
+            type(e).__name__,
+            e,
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 1. Создание таблиц БД
@@ -43,8 +59,7 @@ async def lifespan(app: FastAPI):
     dp.update.middleware(DataBaseSession(session_pool=session_maker))
     dp.include_router(admin_router)
     dp.include_router(start_router)
-    await bot.delete_webhook(drop_pending_updates=True)
-    polling_task = asyncio.create_task(dp.start_polling(bot))
+    polling_task = asyncio.create_task(run_bot())
 
     # 4. Фоновый планировщик ночного обновления расписания (03:30 MSK)
     scheduler.add_job(
@@ -63,9 +78,12 @@ async def lifespan(app: FastAPI):
     polling_task.cancel()
     try:
         await polling_task
-    except asyncio.CancelledError:
+    except (asyncio.CancelledError, Exception):
         pass
-    await bot.session.close()
+    try:
+        await bot.session.close()
+    except Exception:
+        pass
     logger.info("Сервер и сервисы остановлены.")
 
 

@@ -34,6 +34,13 @@ class SubjectRead(BaseModel):
         from_attributes = True
 
 
+class HomeworkCreate(BaseModel):
+    group_id: int
+    subject_id: int
+    text: str
+    deadline: Optional[str] = None  # Формат: YYYY-MM-DD
+    
+
 class HomeworkRead(BaseModel):
     id: int
     subject_id: int

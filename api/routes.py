@@ -1,6 +1,10 @@
 import asyncio
+import html
+import logging
+import re
 from typing import Annotated, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,6 +13,7 @@ from api.schemas import (
     GroupRead,
     HelpRequestCreate,
     HelpRequestRead,
+    HelpTakePayload,
     HomeworkRead,
     LessonRead,
     StatusUpdate,
@@ -24,7 +29,12 @@ from services.schedule_sync import (
     sync_mai_groups_catalog,
 )
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api", tags=["API Дневника МАИ"])
+
+# Сколько секунд ждём ответа Telegram при отправке уведомления автору заявки.
+HELP_NOTIFY_TIMEOUT = 10
 
 
 async def get_db_session():
@@ -314,19 +324,114 @@ async def get_my_help_requests(
     return my_list
 
 
+async def _notify_author_about_help(
+    bot,
+    author_id: int,
+    topic: str,
+    helper_name: str,
+    helper_username: Optional[str],
+) -> bool:
+    """Отправляет автору заявки личное уведомление об отклике.
+
+    Возвращает True, если сообщение отправлено. Любая ошибка (бот не запущен, автор не
+    начинал диалог с ботом, Telegram недоступен, таймаут) только логируется и не
+    прерывает обработку запроса.
+    """
+    if bot is None:
+        logger.warning("Уведомление об отклике не отправлено: бот не подключён к приложению.")
+        return False
+
+    # username попадает в ссылку и в текст, поэтому пропускаем только допустимые символы
+    username = (helper_username or "").strip().lstrip("@")
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,32}", username):
+        username = ""
+
+    helper_line = html.escape(helper_name.strip() or "Студент")
+    if username:
+        helper_line += f" (@{username})"
+        footer = "Напишите помощнику для обсуждения решения."
+    else:
+        footer = "У помощника нет username в Telegram, он напишет вам сам."
+
+    text = (
+        "🔔 <b>На твою заявку о помощи откликнулись!</b>\n\n"
+        f"📌 <b>Тема:</b> {html.escape(topic)}\n"
+        f"👤 <b>Помощник:</b> {helper_line}\n\n"
+        f"{footer}"
+    )
+
+    reply_markup = None
+    if username:
+        reply_markup = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="💬 Написать помощнику", url=f"https://t.me/{username}")]
+            ]
+        )
+
+    try:
+        await asyncio.wait_for(
+            bot.send_message(chat_id=author_id, text=text, reply_markup=reply_markup),
+            timeout=HELP_NOTIFY_TIMEOUT,
+        )
+        return True
+    except Exception as e:
+        logger.warning(f"Не удалось отправить уведомление автору {author_id}: {e!r}")
+        return False
+
+
 @router.post("/help-requests/{request_id}/take")
 async def take_help_request(
     request_id: int,
+    payload: HelpTakePayload,
+    request: Request,
     session: AsyncSession = Depends(get_db_session),
 ):
-    stmt = (
+    req = (
+        await session.execute(select(HelpRequest).where(HelpRequest.id == request_id))
+    ).scalar_one_or_none()
+    if not req:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заявка не найдена")
+    if req.author_id == payload.helper_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Нельзя откликнуться на свою заявку",
+        )
+
+    # После commit объекты ORM устаревают, поэтому нужные поля сохраняем заранее
+    author_id = req.author_id
+    author_username = req.author_username
+    author_name = req.author_name
+    topic = req.topic
+
+    # Атомарный переход open -> in_progress: из двух одновременных откликов успешным будет один
+    res = await session.execute(
         update(HelpRequest)
         .where(HelpRequest.id == request_id, HelpRequest.status == "open")
         .values(status="in_progress")
     )
-    await session.execute(stmt)
+    taken = res.rowcount
     await session.commit()
-    return {"status": "ok"}
+    if taken == 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Заявка уже взята или закрыта",
+        )
+
+    notified = await _notify_author_about_help(
+        getattr(request.app.state, "bot", None),
+        author_id,
+        topic,
+        payload.helper_name,
+        payload.helper_username,
+    )
+
+    return {
+        "status": "ok",
+        "author_id": author_id,
+        "author_username": author_username,
+        "author_name": author_name,
+        "notified": notified,
+    }
 
 
 @router.patch("/help-requests/{request_id}/status")

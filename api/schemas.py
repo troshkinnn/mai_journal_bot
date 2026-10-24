@@ -90,3 +90,9 @@ class HelpRequestRead(BaseModel):
 class StatusUpdate(BaseModel):
     user_id: int
     status: str
+
+
+class HelpTakePayload(BaseModel):
+    helper_id: int
+    helper_username: Optional[str] = None
+    helper_name: str

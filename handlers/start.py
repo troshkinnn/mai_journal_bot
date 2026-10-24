@@ -1,3 +1,5 @@
+import logging
+
 from aiogram import Router
 from aiogram.filters import CommandStart
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonWebApp, Message, WebAppInfo
@@ -5,6 +7,8 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, MenuButton
 from config import config
 from common.texts import get_text
 from db.queries import get_or_create_user, get_user_groups
+
+logger = logging.getLogger(__name__)
 
 start_router = Router()
 
@@ -18,19 +22,30 @@ async def start_handler(message: Message, session):
         username=message.from_user.username,
     )
 
-    await message.bot.set_chat_menu_button(
-        chat_id=message.chat.id,
-        menu_button=MenuButtonWebApp(text="Дневник МАИ", web_app=WebAppInfo(url=config.webapp_url))
-    )
-
-    memberships = await get_user_groups(session, message.from_user.id)
-    if not memberships:
-        await message.answer(get_text("welcome") + "\n\n" + get_text("no_group"))
-        return
+    # Ошибка установки кнопки меню (например, http:// URL) не должна ломать /start
+    try:
+        await message.bot.set_chat_menu_button(
+            chat_id=message.chat.id,
+            menu_button=MenuButtonWebApp(text="Дневник МАИ", web_app=WebAppInfo(url=config.webapp_url)),
+        )
+    except Exception as e:
+        logger.warning("Не удалось установить кнопку меню: %s", e)
 
     markup = InlineKeyboardMarkup(
         inline_keyboard=[[
             InlineKeyboardButton(text="Открыть Дневник МАИ", web_app=WebAppInfo(url=config.webapp_url))
         ]]
     )
-    await message.answer(get_text("welcome"), reply_markup=markup)
+
+    memberships = await get_user_groups(session, message.from_user.id)
+    if not memberships:
+        text = get_text("welcome") + "\n\n" + get_text("no_group")
+    else:
+        text = get_text("welcome")
+
+    try:
+        await message.answer(text, reply_markup=markup)
+    except Exception as e:
+        # Telegram отклоняет WebAppInfo с http:// URL — отвечаем хотя бы текстом
+        logger.warning("Не удалось отправить сообщение с кнопкой WebApp: %s", e)
+        await message.answer(text)

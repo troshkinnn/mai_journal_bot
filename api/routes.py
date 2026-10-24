@@ -21,8 +21,10 @@ from api.schemas import (
     UserGroupSelect,
 )
 from db.engine import session_maker
+from db.queries import HELP_STATUS_REMOVED
 from db.models import Group, HelpRequest, Homework, Lesson, Student, Subject
 from services.mai_parser import normalize_group_name
+from services.moderation import schedule_owner_notification
 from services.schedule_sync import (
     ensure_group_schedule_cached,
     sync_group_schedule,
@@ -257,6 +259,7 @@ async def get_help_feed(
 @router.post("/help-requests", response_model=HelpRequestRead)
 async def create_help_request(
     data: HelpRequestCreate,
+    request: Request,
     session: AsyncSession = Depends(get_db_session),
 ):
     new_req = HelpRequest(
@@ -275,6 +278,19 @@ async def create_help_request(
 
     stmt = select(Subject.name).where(Subject.id == new_req.subject_id)
     subj_name = (await session.execute(stmt)).scalar_one_or_none()
+
+    # Новая заявка уходит основателям на модерацию (в фоне, ошибки только логируются)
+    schedule_owner_notification(
+        getattr(request.app.state, "bot", None),
+        request_id=new_req.id,
+        author_id=new_req.author_id,
+        author_name=new_req.author_name,
+        author_username=new_req.author_username,
+        course=new_req.course,
+        subject_name=subj_name,
+        topic=new_req.topic,
+        description=new_req.description,
+    )
 
     return HelpRequestRead(
         id=new_req.id,
@@ -440,9 +456,19 @@ async def update_request_status(
     body: StatusUpdate,
     session: AsyncSession = Depends(get_db_session),
 ):
+    # Скрывать заявки могут только модераторы (через бота), автор этот статус ни ставить, ни снимать не может
+    if body.status == HELP_STATUS_REMOVED:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Недопустимый статус",
+        )
     stmt = (
         update(HelpRequest)
-        .where(HelpRequest.id == request_id, HelpRequest.author_id == body.user_id)
+        .where(
+            HelpRequest.id == request_id,
+            HelpRequest.author_id == body.user_id,
+            HelpRequest.status != HELP_STATUS_REMOVED,
+        )
         .values(status=body.status)
     )
     res = await session.execute(stmt)
@@ -450,7 +476,7 @@ async def update_request_status(
     if res.rowcount == 0:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Заявка не найдена или принадлежит другому пользователю",
+            detail="Заявка не найдена, скрыта модератором или принадлежит другому пользователю",
         )
     return {"status": "ok", "new_status": body.status}
 

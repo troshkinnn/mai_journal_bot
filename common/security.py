@@ -1,87 +1,144 @@
+"""Проверка подписи Telegram WebApp initData (задача 5.1).
+
+Клиент передаёт initData в заголовке `Authorization: tma <initData>`.
+Алгоритм (документация Telegram, «Validating data received via the Mini App»):
+  1. из строки параметров убираем `hash`, остальные сортируем по ключу и склеиваем
+     в строки `key=value` через перевод строки (data-check-string);
+  2. secret = HMAC_SHA256(key="WebAppData", msg=BOT_TOKEN);
+  3. hash = HMAC_SHA256(key=secret, msg=data-check-string) в hex, сравниваем безопасно;
+  4. `auth_date` не старше AUTH_MAX_AGE секунд (защита от повторной отправки старых данных).
+"""
+
 import hashlib
 import hmac
-import os
-import urllib.parse
-from datetime import datetime, timezone
-from fastapi import HTTPException, Security, status
+import json
+import logging
+import time
+from dataclasses import dataclass
+from typing import Optional
+from urllib.parse import parse_qsl, urlencode
+
+from fastapi import Depends, HTTPException, status
 from fastapi.security import APIKeyHeader
 
-# Фронтенд Джамаля будет передавать строку в заголовке Authorization: tma <initData>
-X_TG_AUTH_HEADER = APIKeyHeader(name="Authorization", auto_error=False)
+from config import config
 
-# Время жизни авторизации (например, 24 часа), чтобы старые данные не использовали повторно
-VALID_DURATION_SECONDS = 86400
+logger = logging.getLogger(__name__)
 
-def verify_telegram_auth(token: str = Security(X_TG_AUTH_HEADER)) -> dict:
-    """Проверка подлинности данных Telegram WebApp.
-    
-    Принимает заголовок формата 'tma <init_data_string>'.
-    Возвращает словарь с данными пользователя, если проверка прошла.
+AUTH_MAX_AGE = 24 * 60 * 60   # 24 часа
+CLOCK_SKEW = 60               # допустимое расхождение часов, секунд
+
+# auto_error=False: ошибки формируем сами (401 вместо 403), а в Swagger появляется кнопка Authorize
+_auth_header = APIKeyHeader(
+    name="Authorization",
+    auto_error=False,
+    description="Формат: tma <Telegram.WebApp.initData>",
+)
+
+
+@dataclass(frozen=True)
+class TelegramUser:
+    id: int
+    username: Optional[str] = None
+    first_name: str = ""
+    last_name: Optional[str] = None
+
+    @property
+    def full_name(self) -> str:
+        return " ".join(p for p in (self.first_name, self.last_name) if p).strip() or "Студент МАИ"
+
+
+def _secret_key(bot_token: str) -> bytes:
+    return hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
+
+
+def _signature(pairs: dict[str, str], bot_token: str) -> str:
+    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
+    return hmac.new(_secret_key(bot_token), data_check_string.encode(), hashlib.sha256).hexdigest()
+
+
+def validate_init_data(
+    init_data: str,
+    bot_token: str,
+    max_age: int = AUTH_MAX_AGE,
+    now: Optional[float] = None,
+) -> TelegramUser:
+    """Возвращает пользователя из initData или бросает ValueError с причиной."""
+    pairs = dict(parse_qsl(init_data, keep_blank_values=True))
+    received_hash = pairs.pop("hash", None)
+    if not received_hash:
+        raise ValueError("в initData нет hash")
+
+    if not hmac.compare_digest(_signature(pairs, bot_token), received_hash):
+        raise ValueError("подпись не совпадает")
+
+    try:
+        auth_date = int(pairs["auth_date"])
+    except (KeyError, ValueError):
+        raise ValueError("в initData нет корректного auth_date")
+    current = time.time() if now is None else now
+    if current - auth_date > max_age:
+        raise ValueError("данные авторизации устарели")
+    if auth_date - current > CLOCK_SKEW:
+        raise ValueError("auth_date в будущем")
+
+    try:
+        user = json.loads(pairs["user"])
+        return TelegramUser(
+            id=int(user["id"]),
+            username=user.get("username"),
+            first_name=user.get("first_name") or "",
+            last_name=user.get("last_name"),
+        )
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("в initData нет данных пользователя")
+
+
+async def verify_telegram_auth(authorization: Optional[str] = Depends(_auth_header)) -> TelegramUser:
+    """Зависимость FastAPI: возвращает проверенного пользователя Telegram или 401."""
+
+    def unauthorized(detail: str) -> HTTPException:
+        return HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=detail,
+            headers={"WWW-Authenticate": "tma"},
+        )
+
+    if not authorization:
+        raise unauthorized("Требуется авторизация Telegram (заголовок Authorization: tma <initData>)")
+
+    scheme, _, value = authorization.partition(" ")
+    if scheme.lower() != "tma" or not value.strip():
+        raise unauthorized("Неверный формат заголовка Authorization, ожидается: tma <initData>")
+
+    if not config.bot_token:
+        logger.error("BOT_TOKEN не задан, проверить подпись initData невозможно.")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Сервер не настроен для проверки авторизации",
+        )
+
+    try:
+        return validate_init_data(value.strip(), config.bot_token)
+    except ValueError as e:
+        logger.info("Отклонён initData: %s", e)
+        raise unauthorized(f"Недействительные данные авторизации: {e}")
+
+
+def sign_init_data(
+    bot_token: str,
+    user: dict,
+    auth_date: Optional[int] = None,
+    extra: Optional[dict] = None,
+) -> str:
+    """Собирает корректно подписанную строку initData (для тестов и ручной отладки через Swagger).
+
+    Пример user: {"id": 123, "first_name": "Илья", "username": "ilya"}.
     """
-    if not token or not token.startswith("tma "):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Отсутствует или неверен заголовок авторизации TMA",
-        )
-    
-    # Отрезаем префикс "tma " и получаем чистую строку initData
-    init_data = token[4:]
-    
-    try:
-        parsed_data = dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True))
-    except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Некорректный формат initData",
-        )
-        
-    if "hash" not in parsed_data:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="В данных отсутствует хэш подписи",
-        )
-        
-    received_hash = parsed_data.pop("hash")
-    
-    # Шаг 1. Проверяем время (auth_date), чтобы запрос не был слишком старым
-    if "auth_date" not in parsed_data:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="В данных отсутствует auth_date",
-        )
-        
-    try:
-        auth_date = int(parsed_data["auth_date"])
-        now = datetime.now(timezone.utc).timestamp()
-        if now - auth_date > VALID_DURATION_SECONDS:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Срок действия сессии Telegram истёк",
-            )
-    except ValueError:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Неверный формат auth_date",
-        )
-
-    # Шаг 2. Математика Telegram (HMAC-SHA256)
-    # Сортируем все ключи по алфавиту и собираем обратно в строку через \n
-    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(parsed_data.items()))
-    
-    # Достаем наш секретный токен из .env
-    bot_token = os.getenv("BOT_TOKEN", "")
-    
-    # Вычисляем секретный ключ: HMAC-SHA256("WebAppData", bot_token)
-    secret_key = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
-    
-    # Вычисляем финальный хэш от нашей data_check_string
-    calculated_hash = hmac.new(secret_key, data_check_string.encode(), hashlib.sha256).hexdigest()
-    
-    # Шаг 3. Сравниваем хэши. Используем hmac.compare_digest для защиты от атак по времени
-    if not hmac.compare_digest(calculated_hash, received_hash):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Ошибка валидации подписи: данные подделаны",
-        )
-        
-    return parsed_data
+    pairs = {
+        "auth_date": str(int(time.time()) if auth_date is None else auth_date),
+        "user": json.dumps(user, ensure_ascii=False, separators=(",", ":")),
+        **(extra or {}),
+    }
+    pairs["hash"] = _signature(pairs, bot_token)
+    return urlencode(pairs)

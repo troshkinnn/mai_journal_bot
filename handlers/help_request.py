@@ -13,6 +13,7 @@ from aiogram.types import CallbackQuery, Message
 
 from common.access import is_bot_owner
 from db.queries import HELP_STATUS_REMOVED, get_help_request, list_active_help_requests, remove_help_request
+from services.help_notifications import schedule_status_notification
 from services.moderation import (
     CB_HIDE,
     CB_KEEP,
@@ -91,13 +92,20 @@ async def moderate_request(callback: CallbackQuery, session):
         await callback.answer("Заявка не найдена.", show_alert=True)
         return
 
-    author_id, topic = req.author_id, req.topic
+    author_id, topic, helper_id, old_status = req.author_id, req.topic, req.helper_id, req.status
     if not await remove_help_request(session, request_id):
         await _finish(callback, "ℹ️ Уже скрыта.")
         await callback.answer("Заявка уже скрыта.")
         return
 
     await notify_author_removed(callback.bot, author_id, topic)
+    schedule_status_notification(
+        callback.bot,
+        old_status=old_status,
+        new_status=HELP_STATUS_REMOVED,
+        helper_id=helper_id,
+        topic=topic,
+    )
     logger.info("Заявка #%s скрыта модератором %s (%s)", request_id, callback.from_user.id, HELP_STATUS_REMOVED)
     await _finish(callback, f"🚫 Скрыта ({moderator})")
     await callback.answer("Заявка скрыта.")

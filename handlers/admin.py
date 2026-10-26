@@ -11,6 +11,7 @@ from aiogram.filters import Command
 from aiogram.types import Message
 
 from common.access import is_bot_owner
+from db.engine import session_maker
 from db.queries import (
     create_group,
     create_subject,
@@ -19,6 +20,7 @@ from db.queries import (
     get_or_create_user,
     set_member_role,
 )
+from services.deadline_reminders import send_deadline_reminders
 from services.mai_parser import normalize_group_name
 
 admin_router = Router()
@@ -106,3 +108,17 @@ async def set_role(message: Message, session):
         f"✅ Роль «{role}» назначена пользователю {user_id}, группа: {group_id}. "
         "У студента одна группа, прежняя привязка заменена."
     )
+
+
+@admin_router.message(Command("remind_test"))
+async def remind_test(message: Message):
+    """/remind_test — прислать себе напоминание о заданиях с дедлайном завтра (проверка рассылки)."""
+    if not is_bot_owner(message.from_user.id):
+        return
+
+    sent = await send_deadline_reminders(message.bot, session_maker, only_user_id=message.from_user.id)
+    if not sent:
+        await message.answer(
+            "Напоминание не отправлено: в твоей группе нет заданий с дедлайном завтра "
+            "или ты не привязан к группе."
+        )

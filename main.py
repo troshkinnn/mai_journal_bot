@@ -6,6 +6,7 @@ from pathlib import Path
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.types import MenuButtonWebApp, WebAppInfo
 from aiogram.fsm.storage.memory import MemoryStorage
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -19,6 +20,7 @@ from config import config
 from db.engine import create_db, session_maker
 from handlers import routers as bot_routers
 from middlewares.db import DataBaseSession
+from services.deadline_reminders import REMINDER_HOUR, send_deadline_reminders
 from services.schedule_sync import sync_all_groups_nightly, sync_mai_groups_catalog
 
 logging.basicConfig(level=logging.INFO)
@@ -38,6 +40,20 @@ for _router in bot_routers:
     dp.include_router(_router)
 
 
+async def setup_menu_button() -> None:
+    """Общая кнопка меню для всех пользователей бота (вместо ручного /setmenubutton в BotFather)."""
+    if not config.webapp_url.startswith("https://"):
+        logger.warning("Кнопка меню не установлена: WEBAPP_URL (%s) не HTTPS.", config.webapp_url)
+        return
+    try:
+        await bot.set_chat_menu_button(
+            menu_button=MenuButtonWebApp(text="Дневник МАИ", web_app=WebAppInfo(url=config.webapp_url))
+        )
+        logger.info("Кнопка меню бота установлена: %s", config.webapp_url)
+    except Exception as e:
+        logger.warning("Не удалось установить кнопку меню: %r", e)
+
+
 async def run_bot() -> None:
     """Запуск бота, не блокирующий HTTP-сервер.
 
@@ -47,6 +63,7 @@ async def run_bot() -> None:
     while True:
         try:
             await bot.delete_webhook(drop_pending_updates=True)
+            await setup_menu_button()
             logger.info("Telegram-бот запущен (polling).")
             # handle_signals=False: сигналы остаются за uvicorn
             await dp.start_polling(bot, handle_signals=False, close_bot_session=False)
@@ -86,6 +103,14 @@ async def lifespan(app: FastAPI):
         sync_all_groups_nightly,
         trigger=CronTrigger(hour=3, minute=30),
         id="nightly_schedule_sync",
+        replace_existing=True,
+    )
+    # Напоминания о дедлайнах за день до срока (REMINDER_HOUR:00 MSK)
+    scheduler.add_job(
+        send_deadline_reminders,
+        trigger=CronTrigger(hour=REMINDER_HOUR, minute=0),
+        args=[bot, session_maker],
+        id="deadline_reminders",
         replace_existing=True,
     )
     scheduler.start()

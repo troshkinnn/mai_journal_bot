@@ -2,13 +2,13 @@ import asyncio
 import html
 import logging
 import re
+import time
+from datetime import datetime
 from typing import Annotated, List, Optional
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from common.security import verify_telegram_auth
-
 
 from api.schemas import (
     GroupCreate,
@@ -23,10 +23,13 @@ from api.schemas import (
     SubjectRead,
     UserGroupSelect,
 )
+from common.access import is_bot_owner, is_group_representative
+from common.security import TelegramUser, verify_telegram_auth
 from db.engine import session_maker
 from db.queries import HELP_STATUS_REMOVED
 from db.models import Group, HelpRequest, Homework, Lesson, Student, Subject
 from services.mai_parser import normalize_group_name
+from services.help_notifications import schedule_status_notification
 from services.moderation import schedule_owner_notification
 from services.schedule_sync import (
     ensure_group_schedule_cached,
@@ -40,6 +43,25 @@ router = APIRouter(prefix="/api", tags=["API Дневника МАИ"])
 
 # Сколько секунд ждём ответа Telegram при отправке уведомления автору заявки.
 HELP_NOTIFY_TIMEOUT = 10
+
+# Проверенный пользователь Telegram из заголовка Authorization: tma <initData>
+CurrentUser = Annotated[TelegramUser, Depends(verify_telegram_auth)]
+
+MAX_HOMEWORK_TEXT = 2000
+
+# Пауза между принудительными синхронизациями расписания одной группы (защита mai.ru от лишних запросов)
+SYNC_COOLDOWN = 60
+_last_sync: dict[int, float] = {}
+
+# Статусы заявки: open -> in_progress (отклик), дальше автор может перевести заявку
+# в open (вернуть в поиск), closed (решён) или cancelled (отменена). removed ставит только модератор.
+HELP_STATUS_OPEN = "open"
+HELP_STATUS_IN_PROGRESS = "in_progress"
+ALLOWED_TRANSITIONS = {
+    "open": {"closed", "cancelled"},
+    "in_progress": {"open", "closed", "cancelled"},
+}
+AUTHOR_TARGET_STATUSES = {"open", "closed", "cancelled"}
 
 
 async def get_db_session():
@@ -63,7 +85,10 @@ async def get_groups(
 
 
 @router.post("/groups/sync-catalog")
-async def trigger_sync_catalog():
+async def trigger_sync_catalog(user: CurrentUser):
+    # Каталог тянется десятками запросов к mai.ru, поэтому запуск только для основателей
+    if not is_bot_owner(user.id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Только для создателей бота")
     count = await sync_mai_groups_catalog()
     return {
         "status": "ok",
@@ -75,6 +100,7 @@ async def trigger_sync_catalog():
 @router.post("/groups/find-or-create", response_model=GroupRead)
 async def find_or_create_group(
     group_in: GroupCreate,
+    user: CurrentUser,
     session: AsyncSession = Depends(get_db_session),
 ):
     clean_name = normalize_group_name(group_in.name)
@@ -94,29 +120,38 @@ async def find_or_create_group(
 @router.post("/user/select-group")
 async def select_user_group(
     payload: UserGroupSelect,
+    user: CurrentUser,
     session: AsyncSession = Depends(get_db_session),
 ):
+    # Группу можно менять только себе, telegram_id берём из подписанных данных
+    if payload.telegram_id is not None and payload.telegram_id != user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Нельзя менять группу другого пользователя")
+    telegram_id = user.id
+
     group = (
         await session.execute(select(Group).where(Group.id == payload.group_id))
     ).scalar_one_or_none()
     if not group:
         raise HTTPException(status_code=404, detail="Группа не найдена")
 
-    stmt = select(Student).where(Student.telegram_id == payload.telegram_id)
+    username = payload.username or user.username
+    full_name = payload.full_name or user.full_name
+
+    stmt = select(Student).where(Student.telegram_id == telegram_id)
     student = (await session.execute(stmt)).scalar_one_or_none()
 
     if student:
         student.group_id = payload.group_id
-        if payload.username:
-            student.username = payload.username
-        if payload.full_name:
-            student.full_name = payload.full_name
+        if username:
+            student.username = username
+        if full_name:
+            student.full_name = full_name
     else:
         student = Student(
-            telegram_id=payload.telegram_id,
+            telegram_id=telegram_id,
             group_id=payload.group_id,
-            username=payload.username,
-            full_name=payload.full_name or "Студент МАИ",
+            username=username,
+            full_name=full_name or "Студент МАИ",
             role="student",
         )
         session.add(student)
@@ -137,21 +172,37 @@ async def get_user_group(
     session: AsyncSession = Depends(get_db_session),
 ):
     stmt = (
-        select(Group.id, Group.name)
+        select(Group.id, Group.name, Student.role)
         .join(Student, Student.group_id == Group.id)
         .where(Student.telegram_id == telegram_id)
     )
     row = (await session.execute(stmt)).first()
     if not row:
-        return {"has_group": False, "group_id": None, "group_name": None}
+        return {"has_group": False, "group_id": None, "group_name": None, "role": None, "can_manage_homework": False}
 
-    return {"has_group": True, "group_id": row[0], "group_name": row[1]}
+    can_manage = await is_group_representative(session, telegram_id, row[0])
+    return {
+        "has_group": True,
+        "group_id": row[0],
+        "group_name": row[1],
+        "role": row[2],
+        # Фронт показывает кнопки «Добавить задание» и «Выполнено» только если true
+        "can_manage_homework": can_manage,
+    }
 
 
 # ================= РАСПИСАНИЕ =================
 
 @router.post("/schedule/sync/{group_id}")
-async def force_sync_schedule(group_id: int):
+async def force_sync_schedule(group_id: int, user: CurrentUser):
+    now = time.monotonic()
+    last = _last_sync.get(group_id)
+    if last is not None and now - last < SYNC_COOLDOWN:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Расписание только что обновлялось, повторите через {int(SYNC_COOLDOWN - (now - last)) + 1} с",
+        )
+    _last_sync[group_id] = now
     await sync_group_schedule(group_id)
     return {"status": "ok", "detail": f"Синхронизация для группы {group_id} завершена"}
 
@@ -195,40 +246,6 @@ async def get_subjects(group_id: int, session: AsyncSession = Depends(get_db_ses
     return result.scalars().all()
 
 
-@router.post("/homework", response_model=HomeworkRead)
-async def create_homework(
-    payload: HomeworkCreate,
-    session: AsyncSession = Depends(get_db_session),
-    tg_data: dict = Depends(verify_telegram_auth),
-):
-    # 1. Проверяем, существует ли вообще такой предмет (некий edge-case)
-    stmt_subj = select(Subject.name).where(Subject.id == payload.subject_id)
-    subj_name = (await session.execute(stmt_subj)).scalar_one_or_none()
-    if not subj_name:
-        raise HTTPException(status_code=404, detail="Предмет не найден")
-
-    # 2. Создаем объект домашнего задания для базы данных
-    new_hw = Homework(
-        subject_id=payload.subject_id,
-        text=payload.text,
-        deadline=payload.deadline, # База примет строку или дату
-    )
-    
-    session.add(new_hw)
-    await session.commit()      # Сохраняем в файл mai.db
-    await session.refresh(new_hw) # Получаем сгенерированный базой id
-
-    # 3. Возвращаем фронтенду красивый ответ в формате HomeworkRead
-    return HomeworkRead(
-        id=new_hw.id,
-        subject_id=new_hw.subject_id,
-        subject_name=subj_name,
-        text=new_hw.text,
-        deadline=str(new_hw.deadline) if new_hw.deadline else None,
-    )
-
-
-
 @router.get("/homework/{group_id}", response_model=List[HomeworkRead])
 async def get_homeworks(group_id: int, session: AsyncSession = Depends(get_db_session)):
     stmt = (
@@ -250,15 +267,92 @@ async def get_homeworks(group_id: int, session: AsyncSession = Depends(get_db_se
             )
         )
     return homework_list
-    
+
+
+def _parse_deadline(value: Optional[str]) -> Optional[str]:
+    """Пустое значение -> None, иначе строка строго формата YYYY-MM-DD."""
+    value = (value or "").strip()
+    if not value:
+        return None
+    try:
+        datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Дедлайн должен быть в формате YYYY-MM-DD",
+        )
+    return value
+
+
+@router.post("/homework", response_model=HomeworkRead)
+async def create_homework(
+    data: HomeworkCreate,
+    user: CurrentUser,
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Создать задание. Доступно старосте, заместителю, куратору группы и основателям."""
+    text = data.text.strip()
+    if not text:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Текст задания не может быть пустым")
+    if len(text) > MAX_HOMEWORK_TEXT:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Текст задания длиннее {MAX_HOMEWORK_TEXT} символов",
+        )
+    deadline = _parse_deadline(data.deadline)
+
+    subject = await session.get(Subject, data.subject_id)
+    if not subject:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Дисциплина не найдена")
+    if subject.group_id != data.group_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Дисциплина не относится к этой группе",
+        )
+    if not await is_group_representative(session, user.id, data.group_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Добавлять задания могут только староста, заместитель и куратор группы",
+        )
+
+    subject_name = subject.name
+    hw = Homework(subject_id=subject.id, text=text, deadline=deadline)
+    session.add(hw)
+    await session.commit()
+    await session.refresh(hw)
+
+    return HomeworkRead(
+        id=hw.id,
+        subject_id=hw.subject_id,
+        subject_name=subject_name,
+        text=hw.text,
+        deadline=str(hw.deadline) if hw.deadline else None,
+    )
+
 
 @router.delete("/homework/{hw_id}")
-async def delete_homework(hw_id: int, session: AsyncSession = Depends(get_db_session)):
-    hw = await session.get(Homework, hw_id)
-    if not hw:
+async def delete_homework(
+    hw_id: int,
+    user: CurrentUser,
+    session: AsyncSession = Depends(get_db_session),
+):
+    row = (
+        await session.execute(
+            select(Homework, Subject.group_id)
+            .join(Subject, Homework.subject_id == Subject.id)
+            .where(Homework.id == hw_id)
+        )
+    ).first()
+    if not row:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Задание не найдено",
+        )
+    hw, group_id = row
+    if not await is_group_representative(session, user.id, group_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Удалять задания могут только староста, заместитель и куратор группы",
         )
     await session.delete(hw)
     await session.commit()
@@ -310,12 +404,18 @@ async def get_help_feed(
 async def create_help_request(
     data: HelpRequestCreate,
     request: Request,
+    user: CurrentUser,
     session: AsyncSession = Depends(get_db_session),
 ):
+    if data.author_id is not None and data.author_id != user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Нельзя создавать заявки от имени другого пользователя")
+    if not await session.get(Subject, data.subject_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Дисциплина не найдена")
+
     new_req = HelpRequest(
-        author_id=data.author_id,
-        author_username=data.author_username,
-        author_name=data.author_name,
+        author_id=user.id,
+        author_username=data.author_username or user.username,
+        author_name=data.author_name or user.full_name,
         course=data.course,
         subject_id=data.subject_id,
         topic=data.topic,
@@ -450,14 +550,20 @@ async def take_help_request(
     request_id: int,
     payload: HelpTakePayload,
     request: Request,
+    user: CurrentUser,
     session: AsyncSession = Depends(get_db_session),
 ):
+    if payload.helper_id is not None and payload.helper_id != user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Нельзя откликаться от имени другого пользователя")
+    helper_name = payload.helper_name or user.full_name
+    helper_username = payload.helper_username or user.username
+
     req = (
         await session.execute(select(HelpRequest).where(HelpRequest.id == request_id))
     ).scalar_one_or_none()
     if not req:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заявка не найдена")
-    if req.author_id == payload.helper_id:
+    if req.author_id == user.id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Нельзя откликнуться на свою заявку",
@@ -473,7 +579,7 @@ async def take_help_request(
     res = await session.execute(
         update(HelpRequest)
         .where(HelpRequest.id == request_id, HelpRequest.status == "open")
-        .values(status="in_progress")
+        .values(status="in_progress", helper_id=user.id)
     )
     taken = res.rowcount
     await session.commit()
@@ -487,8 +593,8 @@ async def take_help_request(
         getattr(request.app.state, "bot", None),
         author_id,
         topic,
-        payload.helper_name,
-        payload.helper_username,
+        helper_name,
+        helper_username,
     )
 
     return {
@@ -504,49 +610,62 @@ async def take_help_request(
 async def update_request_status(
     request_id: int,
     body: StatusUpdate,
+    request: Request,
+    user: CurrentUser,
     session: AsyncSession = Depends(get_db_session),
-    tg_data: dict = Depends(verify_telegram_auth),
 ):
-    # Правило 1: Пользователь не может вручную выставить статус "removed" (это только для админов)
-    if body.status == HELP_STATUS_REMOVED:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Недопустимый статус",
+    """Автор переводит свою заявку: «решён» (closed), «вернуть в поиск» (open), «отменить» (cancelled)."""
+    if body.user_id is not None and body.user_id != user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Нельзя менять заявку от имени другого пользователя")
+
+    # Скрывать заявки могут только модераторы (через бота)
+    if body.status == HELP_STATUS_REMOVED or body.status not in AUTHOR_TARGET_STATUSES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Недопустимый статус")
+
+    prev = (
+        await session.execute(
+            select(HelpRequest.author_id, HelpRequest.status, HelpRequest.helper_id, HelpRequest.topic).where(
+                HelpRequest.id == request_id
+            )
         )
-        
-    # Сначала достаем саму заявку, чтобы проверить её текущее состояние
-    stmt = select(HelpRequest).where(HelpRequest.id == request_id)
-    req = (await session.execute(stmt)).scalar_one_or_none()
-    
-    if not req:
-        raise HTTPException(status_code=404, detail="Заявка не найдена")
-        
-    # Правило 2: Если заявка уже скрыта модератором (removed), её состояние заморожено
-    if req.status == HELP_STATUS_REMOVED:
+    ).first()
+    if not prev:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заявка не найдена")
+    if prev.author_id != user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Менять статус может только автор заявки")
+    if prev.status == HELP_STATUS_REMOVED:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Заявка скрыта модератором")
+    if body.status not in ALLOWED_TRANSITIONS.get(prev.status, set()):
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Заявка скрыта модератором и недоступна для изменения",
-        )
-        
-    # Правило 3: Изменять статус может ТОЛЬКО её автор ( body.user_id )
-    if req.author_id != body.user_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Вы не являетесь автором этой заявки",
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Нельзя перевести заявку из статуса «{prev.status}» в «{body.status}»",
         )
 
-    # Смена статусов (валидируем переходы)
-    # Допустимые статусы от фронтенда: "open" (вернуть в поиск), "closed" (решено)
-    if body.status not in ["open", "closed"]:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Неизвестный статус: {body.status}",
-        )
+    new_values = {"status": body.status}
+    if body.status == HELP_STATUS_OPEN:
+        new_values["helper_id"] = None  # заявка вернулась в поиск, помощник сбрасывается
 
-    # Если проверки прошлись — обновляем статус в базе данных
-    req.status = body.status
+    # Условие по текущему статусу: если заявку успели изменить параллельно, обновление не пройдёт
+    res = await session.execute(
+        update(HelpRequest)
+        .where(
+            HelpRequest.id == request_id,
+            HelpRequest.author_id == user.id,
+            HelpRequest.status == prev.status,
+        )
+        .values(**new_values)
+    )
     await session.commit()
-    
+    if res.rowcount == 0:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Статус заявки уже изменился, обновите страницу")
+
+    schedule_status_notification(
+        getattr(request.app.state, "bot", None),
+        old_status=prev.status,
+        new_status=body.status,
+        helper_id=prev.helper_id,
+        topic=prev.topic,
+    )
     return {"status": "ok", "new_status": body.status}
 
 

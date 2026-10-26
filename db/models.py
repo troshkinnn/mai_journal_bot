@@ -97,7 +97,10 @@ class HelpRequest(Base):
     subject_id = Column(Integer, ForeignKey("subjects.id"), nullable=False)
     topic = Column(String(200), nullable=False)
     description = Column(Text, nullable=False)
-    status = Column(String(32), default="open")       # open, in_progress, closed
+    # open, in_progress, closed (решён), cancelled (отменена автором), removed (скрыта модератором)
+    status = Column(String(32), default="open")
+    # Telegram ID помощника, взявшего заявку (заполняется в take, сбрасывается при возврате в поиск)
+    helper_id = Column(BigInteger, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     subject = relationship("Subject", back_populates="help_requests")

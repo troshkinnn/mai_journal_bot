@@ -18,7 +18,7 @@ class GroupRead(GroupBase):
 
 
 class UserGroupSelect(BaseModel):
-    telegram_id: int
+    telegram_id: Optional[int] = None  # необязателен: берётся из подписи initData
     group_id: int
     username: Optional[str] = None
     full_name: Optional[str] = None
@@ -39,7 +39,7 @@ class HomeworkCreate(BaseModel):
     subject_id: int
     text: str
     deadline: Optional[str] = None  # Формат: YYYY-MM-DD
-    
+
 
 class HomeworkRead(BaseModel):
     id: int
@@ -68,9 +68,9 @@ class LessonRead(BaseModel):
 
 
 class HelpRequestCreate(BaseModel):
-    author_id: int
+    author_id: Optional[int] = None  # необязателен: берётся из подписи initData
     author_username: Optional[str] = None
-    author_name: str
+    author_name: Optional[str] = None
     course: int
     subject_id: int
     topic: str
@@ -95,11 +95,11 @@ class HelpRequestRead(BaseModel):
 
 
 class StatusUpdate(BaseModel):
-    user_id: int
-    status: str
+    user_id: Optional[int] = None  # необязателен: берётся из подписи initData
+    status: str  # open | closed | cancelled
 
 
 class HelpTakePayload(BaseModel):
-    helper_id: int
+    helper_id: Optional[int] = None  # необязателен: берётся из подписи initData
     helper_username: Optional[str] = None
-    helper_name: str
+    helper_name: Optional[str] = None

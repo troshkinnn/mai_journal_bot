@@ -1132,30 +1132,67 @@
     }
 
     async function confirmHelpOffer() {
-      if (!selectedRequest) return;
-      const req = selectedRequest;
+  if (!selectedRequest) return;
+  const req = selectedRequest;
 
-      const msg = `Привет! Готов помочь по "${req.topic}" (${req.subject_name})`;
-      try {
-        await navigator.clipboard.writeText(msg);
-      } catch (e) {}
+  // 1. Берем данные текущего пользователя (помощника) из Telegram
+  const tgUser = tg?.initDataUnsafe?.user || {};
+  const helperId = tgUser.id;
+  const helperName = [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || 'Студент';
+  const helperUsername = tgUser.username || null;
 
-      try {
-        await fetch(`/api/help-requests/${req.id}/take`, { method: 'POST' });
-      } catch (e) {}
+  // Текст для копирования (оставляем, это удобно)
+  const msg = `Привет! Готов помочь по "${req.topic}" (${req.subject_name})`;
+  try {
+    await navigator.clipboard.writeText(msg);
+  } catch (e) {}
 
-      closeRespondModal();
-      if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+  try {
+    // 2. Отправляем POST запрос с телом и заголовком авторизации
+    const response = await fetch(`/api/help-requests/${req.id}/take`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        // Если бэкенд требует заголовок initData (задача 5.1), добавляем его:
+        'Authorization': `tma ${tg?.initData || ''}` 
+      },
+      body: JSON.stringify({
+        helper_id: helperId,
+        helper_name: helperName,
+        helper_username: helperUsername
+      })
+    });
 
-      if (req.author_username) {
-        tg ? tg.openTelegramLink(`https://t.me/${req.author_username}`) : window.open(`https://t.me/${req.author_username}`);
-      } else {
-        tg ? tg.openTelegramLink(`tg://user?id=${req.author_id}`) : window.open(`tg://user?id=${req.author_id}`);
-      }
-
-      loadHelpFeed();
+    if (!response.ok) {
+      throw new Error(`Ошибка сервера: ${response.status}`);
     }
+  } catch (e) {
+    console.error("Ошибка при отклике на помощь:", e);
+    alert("Не удалось отправить отклик. Попробуй еще раз.");
+    return;
+  }
 
+  // Закрываем модалку и делаем вибро-отклик
+  closeRespondModal();
+  if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+
+  // 3. Логика перехода в чат
+  if (req.author_username) {
+    // Если у автора есть username, открываем чат
+    const link = `https://t.me/${req.author_username}`;
+    tg ? tg.openTelegramLink(link) : window.open(link);
+  } else {
+    // Если username скрыт — показываем сообщение (как в ТЗ)
+    if (tg) {
+      tg.showAlert("Автор получил уведомление в боте и свяжется с тобой сам.");
+    } else {
+      alert("Автор получил уведомление в боте и свяжется с тобой сам.");
+    }
+  }
+
+  // Обновляем ленту
+  loadHelpFeed();
+}
     function openCreateHelpModal() {
       document.getElementById('modalCreateHelp').classList.add('active');
     }

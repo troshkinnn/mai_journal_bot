@@ -6,6 +6,9 @@ const USE_MOCK_DELETE = true;
 
 let homeworkCache = [];
 
+// ID заданий, которые отмечены выполненными в моке (пока нет DELETE на сервере)
+const hiddenHomeworkIds = new Set();
+
 function todayKey() {
     return toDateKey(new Date());
 }
@@ -33,7 +36,9 @@ async function loadDeadlines() {
     try {
         const res = await apiFetch(`/api/homework/${currentGroupId}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        homeworkCache = await res.json();
+        const all = await res.json();
+        // Убираем задания, которые пользователь уже отметил выполненными
+        homeworkCache = all.filter(hw => !hiddenHomeworkIds.has(hw.id));
         renderDeadlines();
     } catch (err) {
         console.error('Ошибка загрузки дедлайнов:', err);
@@ -156,6 +161,7 @@ async function deleteHomework(hwId) {
     if (!confirm('Отметить задание выполненным и убрать его из списка?')) return;
 
     if (USE_MOCK_DELETE) {
+        hiddenHomeworkIds.add(hwId);
         homeworkCache = homeworkCache.filter(hw => hw.id !== hwId);
         renderDeadlines();
         if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');

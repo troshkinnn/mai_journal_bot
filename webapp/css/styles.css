@@ -622,3 +622,111 @@ body {
   font-weight: 600;
 }
 .cal-cell.selected:hover { background: var(--accent-color); }
+
+
+/* ===== Адаптация под узкие экраны (360–390 px) ===== */
+
+/* Отступ сверху под статус-бар Telegram/iPhone */
+body {
+  padding-top: calc(16px + env(safe-area-inset-top, 0px));
+}
+
+/* Шапка недели: текст может сжиматься и переноситься */
+.week-title-wrap { flex: 1; min-width: 0; }
+.week-title { overflow-wrap: anywhere; }
+
+/* Расписание: время, тип и аудитория переносятся, а не уезжают за край */
+.lesson-meta {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.lesson-title,
+.lesson-teacher {
+  overflow-wrap: anywhere;
+}
+
+/* Лента помощи и профиль */
+.request-badges {
+  flex-wrap: wrap;
+}
+.badge-subj {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.request-topic,
+.request-desc {
+  overflow-wrap: anywhere;
+}
+.request-footer {
+  gap: 8px;
+}
+.request-footer > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.request-card > div:first-child {
+  flex-wrap: wrap !important;
+  gap: 6px;
+}
+.filter-select {
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+/* Кнопки управления заявкой переносятся на две строки при нехватке места */
+.my-request-controls {
+  flex-wrap: wrap;
+}
+.btn-control {
+  flex: 1 1 130px;
+  white-space: normal;
+  line-height: 1.3;
+}
+
+/* Профиль: название группы и кнопка "Сменить" */
+.group-info-card {
+  gap: 10px;
+}
+.group-info-card > div:first-child {
+  min-width: 0;
+}
+#profGroupName {
+  overflow-wrap: anywhere;
+}
+
+/* Список групп в модалке */
+.group-item-btn > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+/* Модалки: меньше отступ от края экрана, поля не шире контейнера */
+.modal-overlay {
+  padding: 12px;
+}
+.calendar-modal {
+  max-width: 100%;
+}
+.form-input,
+.form-textarea,
+.form-select {
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* Календарь: ячейки чуть плотнее, чтобы 7 колонок помещались */
+.cal-grid { gap: 4px; }
+.cal-cell { padding: 7px 0; }
+
+/* Дедлайны: бейдж срока переносится под название предмета */
+.deadline-top {
+  flex-wrap: wrap;
+}
+.deadline-subject {
+  min-width: 0;
+}
+.deadline-badge {
+  max-width: 100%;
+  white-space: normal;
+}

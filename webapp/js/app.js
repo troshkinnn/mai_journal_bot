@@ -176,6 +176,7 @@ async function selectGroupAndSave(groupId, groupName) {
   }
 
   await fetchSubjectsForSelects();
+  await refreshHomeworkPermissions();
   await renderSchedule();
   await loadDeadlines();
 }
@@ -206,7 +207,7 @@ async function fetchSubjectsForSelects() {
       filterSelect.innerHTML = '<option value="">Все предметы</option>' +
         cachedSubjects.map(s => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
 
-      modalSelect.innerHTML = cachedSubjects.map(s => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+        modalSelect.innerHTML = cachedSubjects.map(s => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
   } catch (e) {
     console.error('Ошибка загрузки предметов:', e);
   }
@@ -243,6 +244,7 @@ async function initApp() {
   if (currentGroupId && currentGroupName) {
     document.getElementById('profGroupName').textContent = currentGroupName;
     await fetchSubjectsForSelects();
+    await refreshHomeworkPermissions();
     await renderSchedule();
   } else {
     openGroupSelectModal(false);

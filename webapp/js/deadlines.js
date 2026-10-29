@@ -1,21 +1,25 @@
-// deadlines.js: список домашних заданий, создание, отметка выполненных.
+// deadlines.js: список заданий, создание, удаление, выбор даты через календарь.
 
-// true: удаление только в интерфейсе, пока нет DELETE /api/homework/{id}.
-// Когда Артём сделает эндпоинт, поставьте false.
-const USE_MOCK_DELETE = true;
+// false: удаление идёт через DELETE /api/homework/{id} на сервере.
+const USE_MOCK_DELETE = false;
 
 let homeworkCache = [];
+let canManageHomework = false;
 
-// ID заданий, которые отмечены выполненными в моке (пока нет DELETE на сервере)
-const hiddenHomeworkIds = new Set();
+// ===== Даты =====
 
 function todayKey() {
     return toDateKey(new Date());
 }
 
 function isOverdue(deadline) {
-    // Даты в формате YYYY-MM-DD сравниваются как строки корректно
     return !!deadline && deadline < todayKey();
+}
+
+// YYYY-MM-DD -> ДД.ММ.ГГГГ
+function formatDeadline(iso) {
+    const [y, m, d] = iso.split('-');
+    return `${d}.${m}.${y}`;
 }
 
 // Сортировка по сроку: ближайшие выше, без срока внизу
@@ -28,7 +32,7 @@ function sortHomeworks(list) {
     });
 }
 
-// --- Загрузка и отрисовка ---
+// ===== Загрузка и отрисовка =====
 
 async function loadDeadlines() {
     if (!currentGroupId) return;
@@ -36,22 +40,13 @@ async function loadDeadlines() {
     try {
         const res = await apiFetch(`/api/homework/${currentGroupId}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const all = await res.json();
-        // Убираем задания, которые пользователь уже отметил выполненными
-        homeworkCache = all.filter(hw => !hiddenHomeworkIds.has(hw.id));
+        homeworkCache = await res.json();
         renderDeadlines();
     } catch (err) {
         console.error('Ошибка загрузки дедлайнов:', err);
         container.innerHTML = '<div class="status-box">Ошибка загрузки дедлайнов</div>';
     }
 }
-
-// YYYY-MM-DD -> ДД.ММ.ГГГГ
-function formatDeadline(iso) {
-    const [y, m, d] = iso.split('-');
-    return `${d}.${m}.${y}`;
-}
-
 
 function renderDeadlines() {
     const container = document.getElementById('deadlinesList');
@@ -83,6 +78,11 @@ function renderDeadlines() {
             }
         }
 
+        const doneButton = canManageHomework ? `
+            <button class="btn-control btn-resolve deadline-done" onclick="deleteHomework(${hw.id})">
+              Выполнено ✓
+            </button>` : '';
+
         return `
           <div class="deadline-card ${cardClass}">
             <div class="deadline-top">
@@ -90,13 +90,33 @@ function renderDeadlines() {
               <span class="deadline-badge ${badgeClass}">${escapeHtml(badgeText)}</span>
             </div>
             <p class="deadline-text">${escapeHtml(hw.text)}</p>
-            <button class="btn-control btn-resolve deadline-done" onclick="deleteHomework(${hw.id})">
-              Выполнено ✓
-            </button>
+            ${doneButton}
           </div>`;
     }).join('');
 }
-// --- Создание задания ---
+
+// ===== Права на управление заданиями =====
+
+async function refreshHomeworkPermissions() {
+    const btn = document.getElementById('btnAddHomework');
+    const userId = tg?.initDataUnsafe?.user?.id;
+    let allowed = false;
+
+    if (userId && currentGroupId) {
+        try {
+            const res = await apiFetch(`/api/user/${userId}/group`);
+            if (res.ok) {
+                const data = await res.json();
+                allowed = !!data.can_manage_homework && data.group_id === currentGroupId;
+            }
+        } catch (e) {}
+    }
+
+    canManageHomework = allowed;
+    if (btn) btn.style.display = allowed ? '' : 'none';
+}
+
+// ===== Создание задания =====
 
 function openCreateHomeworkModal() {
     if (cachedSubjects.length === 0) {
@@ -110,6 +130,7 @@ function openCreateHomeworkModal() {
     setHwDeadline('');
     document.getElementById('modalCreateHomework').classList.add('active');
 }
+
 function closeCreateHomeworkModal() {
     document.getElementById('modalCreateHomework').classList.remove('active');
 }
@@ -126,18 +147,16 @@ async function submitHomework(e) {
         return;
     }
 
-    const payload = {
-        group_id: currentGroupId,
-        subject_id: subjectId,
-        text: text,
-        deadline: deadline
-    };
-
     try {
         const res = await apiFetch('/api/homework', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
+            body: JSON.stringify({
+                group_id: currentGroupId,
+                subject_id: subjectId,
+                text: text,
+                deadline: deadline
+            })
         });
 
         if (!res.ok) {
@@ -155,49 +174,38 @@ async function submitHomework(e) {
     }
 }
 
-// --- Отметка выполненного ---
+// ===== Удаление (отметка «выполнено») =====
 
 async function deleteHomework(hwId) {
     if (!confirm('Отметить задание выполненным и убрать его из списка?')) return;
 
     if (USE_MOCK_DELETE) {
-        hiddenHomeworkIds.add(hwId);
         homeworkCache = homeworkCache.filter(hw => hw.id !== hwId);
         renderDeadlines();
-        if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
         return;
     }
 
     try {
         const res = await apiFetch(`/api/homework/${hwId}`, { method: 'DELETE' });
         if (!res.ok) {
-            alert('Не удалось удалить задание');
+            alert(res.status === 403
+                ? 'Удалять задания могут только староста, заместитель и куратор'
+                : 'Не удалось удалить задание');
             return;
         }
+        if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
         await loadDeadlines();
     } catch (err) {
         alert('Сетевая ошибка');
     }
 }
 
-// --- Заглушка для перехода из расписания к ДЗ (этап 1, задача Ани) ---
-
-// Нормализация названия предмета для сравнения: пробелы, регистр, ё/е
-function normalizeSubjectName(name) {
-    return (name || '').trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ');
-}
-
-function openSubjectHomework(subjectName) {
-    console.warn('openSubjectHomework пока не реализовано:', subjectName);
-}
-
-// --- Выбор даты срока через календарь ---
+// ===== Выбор даты через календарь =====
 
 const HW_MONTH_NAMES = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
                         'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
 let hwCalDate = new Date();
 
-// Записывает значение в скрытое поле и показывает его на кнопке
 function setHwDeadline(iso) {
     document.getElementById('hwDeadline').value = iso || '';
     const btn = document.getElementById('hwDeadlineBtn');
@@ -207,7 +215,6 @@ function setHwDeadline(iso) {
 
 function openHwCalendar() {
     const current = document.getElementById('hwDeadline').value;
-    // Добавляем T00:00:00, иначе дата разбирается как UTC и сдвигается на день
     hwCalDate = current ? new Date(current + 'T00:00:00') : new Date();
     hwCalDate.setDate(1);
     renderHwCalendar();
@@ -235,7 +242,7 @@ function renderHwCalendar() {
 
     const firstDay = new Date(year, month, 1).getDay();
     const totalDays = new Date(year, month + 1, 0).getDate();
-    const shift = firstDay === 0 ? 6 : firstDay - 1; // неделя начинается с понедельника
+    const shift = firstDay === 0 ? 6 : firstDay - 1;
 
     for (let i = 0; i < shift; i++) {
         grid.insertAdjacentHTML('beforeend', '<div class="cal-cell empty"></div>');
@@ -264,4 +271,14 @@ function pickHwDate(iso) {
 function clearHwDeadline() {
     setHwDeadline('');
     closeHwCalendar();
+}
+
+// ===== Заглушка для перехода из расписания к ДЗ (задача Ани, этап 1) =====
+
+function normalizeSubjectName(name) {
+    return (name || '').trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ');
+}
+
+function openSubjectHomework(subjectName) {
+    console.warn('openSubjectHomework пока не реализовано:', subjectName);
 }

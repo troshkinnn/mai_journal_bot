@@ -171,10 +171,9 @@ async function loadMyRequests() {
             } else if (req.status === 'closed') {
                 statusLabel = '✔️ Закрыт';
                 statusClass = 'status-closed';
-                controlsHtml = `
-                  <div class="my-request-controls">
-                    <button class="btn-control btn-cancel" onclick="changeRequestStatus(${req.id}, 'open')">Открыть заново</button>
-                  </div>`;
+            } else if (req.status === 'cancelled') {
+                statusLabel = '❌ Отменена';
+                statusClass = 'status-closed';
             } else if (req.status === 'removed') {
                 statusLabel = '🚫 Скрыта модератором';
                 statusClass = 'status-closed';

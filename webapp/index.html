@@ -26,8 +26,13 @@
 
   <!-- ================= 2. ЭКРАН ДЕДЛАЙНОВ ================= -->
   <section id="screen-deadlines" class="screen">
-    <div class="section-title">Актуальные задания и контрольные</div>
-    <div id="deadlinesList"></div>
+    <div class="deadlines-header">
+      <div class="section-title">Актуальные задания и контрольные</div>
+      <button class="btn-create-help" onclick="openCreateHomeworkModal()">
+        <span>➕</span> Добавить задание
+      </button>
+    </div>
+    <div id="deadlinesList" class="deadline-list"></div>
   </section>
 
   <!-- ================= 3. ЭКРАН ПОМОЩИ ================= -->
@@ -128,6 +133,31 @@
       </div>
     </div>
   </div>
+
+<!-- ================= МОДАЛКА: СОЗДАТЬ ДЗ ================= -->
+  <div id="modalCreateHomework" class="modal-overlay" onclick="closeCreateHomeworkModal()">
+  <div class="calendar-modal" style="max-width: 360px;" onclick="event.stopPropagation()">
+    <h3 style="font-size: 16px; margin-bottom: 14px;">Новое задание</h3>
+    <form onsubmit="submitHomework(event)">
+      <div class="form-group">
+        <label class="form-label">Предмет</label>
+        <select id="hwSubject" class="form-select" required></select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Задание</label>
+        <textarea id="hwText" class="form-textarea" required></textarea>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Срок сдачи</label>
+        <input type="date" id="hwDeadline" class="form-input">
+      </div>
+      <div style="display: flex; gap: 10px; margin-top: 16px;">
+        <button type="button" class="btn-secondary" style="flex: 1;" onclick="closeCreateHomeworkModal()">Отмена</button>
+        <button type="submit" class="btn-submit" style="flex: 1;">Сохранить</button>
+      </div>
+    </form>
+  </div>
+</div>
 
   <!-- ================= МОДАЛКА: ПОПРОСИТЬ ПОМОЩЬ ================= -->
   <div id="modalCreateHelp" class="modal-overlay" onclick="closeCreateHelpModal()">

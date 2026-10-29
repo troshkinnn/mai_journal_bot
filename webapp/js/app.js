@@ -36,6 +36,15 @@ function formatDate(d) {
   return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
 }
 
+function escapeHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 // --- 2. Логика групп ---
 async function loadAllGroupsCatalog() {
   const badge = document.getElementById('groupCountBadge');

@@ -605,3 +605,20 @@ body {
   color: var(--text-color);
   margin-bottom: 4px;
 }
+
+/* ===== Выбор даты для ДЗ ===== */
+.date-field {
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--hint-color);
+  background: rgba(255, 255, 255, 0.05);
+}
+.date-field.has-value { color: var(--text-color); }
+
+.cal-cell.selected {
+  background: var(--accent-color);
+  color: var(--button-text);
+  font-weight: 600;
+}
+.cal-cell.selected:hover { background: var(--accent-color); }

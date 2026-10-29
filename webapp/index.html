@@ -149,13 +149,31 @@
       </div>
       <div class="form-group">
         <label class="form-label">Срок сдачи</label>
-        <input type="date" id="hwDeadline" class="form-input">
+        <input type="hidden" id="hwDeadline">
+        <button type="button" id="hwDeadlineBtn" class="form-input date-field" onclick="openHwCalendar()">
+          Выбрать дату
+        </button>
       </div>
       <div style="display: flex; gap: 10px; margin-top: 16px;">
         <button type="button" class="btn-secondary" style="flex: 1;" onclick="closeCreateHomeworkModal()">Отмена</button>
         <button type="submit" class="btn-submit" style="flex: 1;">Сохранить</button>
       </div>
     </form>
+  </div>
+</div>
+
+<!-- ================= МОДАЛКА: КАЛЕНДАРЬ ДЛЯ СРОКА ДЗ ================= -->
+<div id="modalHwCalendar" class="modal-overlay" onclick="closeHwCalendar()">
+  <div class="calendar-modal" onclick="event.stopPropagation()">
+    <div class="calendar-header">
+      <button class="week-btn" onclick="shiftHwMonth(-1)">←</button>
+      <span id="hwCalMonthTitle">Месяц Год</span>
+      <button class="week-btn" onclick="shiftHwMonth(1)">→</button>
+    </div>
+    <div class="cal-grid" id="hwCalGrid"></div>
+    <button type="button" class="btn-secondary" style="width: 100%; margin-top: 14px;" onclick="clearHwDeadline()">
+      Без срока
+    </button>
   </div>
 </div>
 

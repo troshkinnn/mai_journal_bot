@@ -41,11 +41,12 @@ async function loadDeadlines() {
     }
 }
 
-// Дата YYYY-MM-DD -> DD.MM для отображения
+// YYYY-MM-DD -> ДД.ММ.ГГГГ
 function formatDeadline(iso) {
-    const [, m, d] = iso.split('-');
-    return `${d}.${m}`;
+    const [y, m, d] = iso.split('-');
+    return `${d}.${m}.${y}`;
 }
+
 
 function renderDeadlines() {
     const container = document.getElementById('deadlinesList');
@@ -101,10 +102,9 @@ function openCreateHomeworkModal() {
         .map(s => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
         .join('');
     document.getElementById('hwText').value = '';
-    document.getElementById('hwDeadline').value = '';
+    setHwDeadline('');
     document.getElementById('modalCreateHomework').classList.add('active');
 }
-
 function closeCreateHomeworkModal() {
     document.getElementById('modalCreateHomework').classList.remove('active');
 }
@@ -183,4 +183,79 @@ function normalizeSubjectName(name) {
 
 function openSubjectHomework(subjectName) {
     console.warn('openSubjectHomework пока не реализовано:', subjectName);
+}
+
+// --- Выбор даты срока через календарь ---
+
+const HW_MONTH_NAMES = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
+                        'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
+let hwCalDate = new Date();
+
+// Записывает значение в скрытое поле и показывает его на кнопке
+function setHwDeadline(iso) {
+    document.getElementById('hwDeadline').value = iso || '';
+    const btn = document.getElementById('hwDeadlineBtn');
+    btn.textContent = iso ? formatDeadline(iso) : 'Выбрать дату';
+    btn.classList.toggle('has-value', !!iso);
+}
+
+function openHwCalendar() {
+    const current = document.getElementById('hwDeadline').value;
+    // Добавляем T00:00:00, иначе дата разбирается как UTC и сдвигается на день
+    hwCalDate = current ? new Date(current + 'T00:00:00') : new Date();
+    hwCalDate.setDate(1);
+    renderHwCalendar();
+    document.getElementById('modalHwCalendar').classList.add('active');
+}
+
+function closeHwCalendar() {
+    document.getElementById('modalHwCalendar').classList.remove('active');
+}
+
+function shiftHwMonth(offset) {
+    hwCalDate.setDate(1);
+    hwCalDate.setMonth(hwCalDate.getMonth() + offset);
+    renderHwCalendar();
+}
+
+function renderHwCalendar() {
+    const year = hwCalDate.getFullYear();
+    const month = hwCalDate.getMonth();
+    document.getElementById('hwCalMonthTitle').textContent = `${HW_MONTH_NAMES[month]} ${year}`;
+
+    const grid = document.getElementById('hwCalGrid');
+    grid.innerHTML = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
+        .map(h => `<div class="cal-head">${h}</div>`).join('');
+
+    const firstDay = new Date(year, month, 1).getDay();
+    const totalDays = new Date(year, month + 1, 0).getDate();
+    const shift = firstDay === 0 ? 6 : firstDay - 1; // неделя начинается с понедельника
+
+    for (let i = 0; i < shift; i++) {
+        grid.insertAdjacentHTML('beforeend', '<div class="cal-cell empty"></div>');
+    }
+
+    const todayStr = toDateKey(new Date());
+    const selectedStr = document.getElementById('hwDeadline').value;
+
+    for (let day = 1; day <= totalDays; day++) {
+        const iso = toDateKey(new Date(year, month, day));
+        const cell = document.createElement('div');
+        cell.className = 'cal-cell';
+        if (iso === todayStr) cell.classList.add('today');
+        if (iso === selectedStr) cell.classList.add('selected');
+        cell.textContent = day;
+        cell.onclick = () => pickHwDate(iso);
+        grid.appendChild(cell);
+    }
+}
+
+function pickHwDate(iso) {
+    setHwDeadline(iso);
+    closeHwCalendar();
+}
+
+function clearHwDeadline() {
+    setHwDeadline('');
+    closeHwCalendar();
 }

@@ -1294,21 +1294,45 @@
     }
 
     async function changeRequestStatus(requestId, newStatus) {
-      const userId = tg?.initDataUnsafe?.user?.id || 1235060630;
-      try {
-        const res = await fetch(`/api/help-requests/${requestId}/status`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id: userId, status: newStatus })
-        });
-        if (res.ok) {
-          if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-          loadMyRequests();
-        }
-      } catch (e) {
-        alert('Сетевая ошибка');
-      }
+  // Берем ID текущего пользователя (автора заявки) из Telegram
+  const tgUser = tg?.initDataUnsafe?.user || {};
+  const userId = tgUser.id;
+  
+  if (!userId) {
+    if (tg) tg.showAlert("Ошибка: не удалось определить ID пользователя.");
+    return;
+  }
+
+  try {
+    // Отправляем PATCH запрос на сервер
+    const response = await fetch(`/api/help-requests/${requestId}/status`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        // Добавляем заголовок авторизации (как в 4.2)
+        'Authorization': `tma ${tg?.initData || ''}` 
+      },
+      body: JSON.stringify({
+        user_id: userId,
+        status: newStatus
+      })
+    });
+
+    if (!response.ok) {
+      throw new Error(`Ошибка сервера: ${response.status}`);
     }
+
+    // Успех! Делаем вибро-отклик и обновляем список
+    if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    
+    // Перезагружаем список заявок в профиле, чтобы увидеть новые статусы и кнопки
+    loadMyRequests();
+
+  } catch (e) {
+    console.error("Ошибка при смене статуса:", e);
+    if (tg) tg.showAlert("Не удалось изменить статус заявки. Попробуй еще раз.");
+  }
+}
 
     // --- 8. Инициализация приложения ---
     async function initApp() {

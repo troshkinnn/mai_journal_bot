@@ -11,6 +11,8 @@ html[data-theme="dark"] {
   --surface-hover: #24334a;
   --border: rgba(160, 190, 230, 0.10);
   --border-strong: rgba(160, 190, 230, 0.18);
+  --scroll-thumb: rgba(160, 190, 230, 0.22);
+  --scroll-thumb-hover: rgba(160, 190, 230, 0.38);
   --text: #edf2fa;
   --text-2: #b6c3d6;
   --muted: #7f90a8;
@@ -41,6 +43,8 @@ html[data-theme="light"] {
   --surface-hover: #e6eef9;
   --border: #e1e8f2;
   --border-strong: #cfd9e8;
+  --scroll-thumb: rgba(47, 76, 120, 0.22);
+  --scroll-thumb-hover: rgba(47, 76, 120, 0.4);
   --text: #121b29;
   --text-2: #3a4759;
   --muted: #6b7a90;
@@ -89,6 +93,25 @@ button:disabled { opacity: 0.55; cursor: default; }
 svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Полосы прокрутки: тонкие, в цвет темы, без стрелок (список групп, модалки, шторка, страница).
+   Chrome 121+ при заданных scrollbar-width/scrollbar-color игнорирует ::-webkit-scrollbar и рисует
+   системную полосу со стрелками, поэтому стандартные свойства только там, где webkit-стилей нет (Firefox). */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
+}
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+::-webkit-scrollbar-corner { background: transparent; }
 body.sheet-open, body.modal-open { overflow: hidden; }
 
 .app {
@@ -720,10 +743,13 @@ html[data-theme="dark"] .segmented button.active { background: var(--accent); co
 .group-list {
   max-height: min(46vh, 360px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin: 10px 0 12px;
+  margin: 10px -6px 12px 0;   /* полоса прокрутки уходит в отступ модалки, а не на кнопки */
+  padding-right: 6px;
+  scrollbar-gutter: stable;
 }
 .group-item-btn {
   display: flex; justify-content: space-between; align-items: center; gap: 10px;

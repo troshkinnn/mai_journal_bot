@@ -1,6 +1,9 @@
+import os
+
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -30,10 +33,31 @@ def bot_token(monkeypatch):
     monkeypatch.setattr(config, "owner_ids", (OWNER_ID,))
 
 
+# По умолчанию тесты идут на SQLite в памяти. Чтобы прогнать их на PostgreSQL:
+#   TEST_DATABASE_URL=postgresql+asyncpg://user:pass@localhost:5432/db python -m pytest
+# Таблицы создаются в отдельной схеме pytest_suite и удаляются после каждого теста,
+# рабочие таблицы в схеме public не затрагиваются.
+TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "")
+TEST_SCHEMA = "pytest_suite"
+
+
+def _make_test_engine():
+    if TEST_DATABASE_URL.startswith("postgresql"):
+        return create_async_engine(
+            TEST_DATABASE_URL,
+            connect_args={"server_settings": {"search_path": TEST_SCHEMA}},
+        )
+    return create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
+
+
 @pytest.fixture
 async def maker():
-    engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
+    engine = _make_test_engine()
+    is_pg = engine.dialect.name == "postgresql"
     async with engine.begin() as conn:
+        if is_pg:
+            await conn.execute(text(f"DROP SCHEMA IF EXISTS {TEST_SCHEMA} CASCADE"))
+            await conn.execute(text(f"CREATE SCHEMA {TEST_SCHEMA}"))
         await conn.run_sync(Base.metadata.create_all)
     session_maker = async_sessionmaker(engine, expire_on_commit=False)
 
@@ -51,6 +75,9 @@ async def maker():
         await s.commit()
 
     yield session_maker
+    if is_pg:
+        async with engine.begin() as conn:
+            await conn.execute(text(f"DROP SCHEMA IF EXISTS {TEST_SCHEMA} CASCADE"))
     await engine.dispose()
 
 

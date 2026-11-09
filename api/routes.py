@@ -161,8 +161,9 @@ async def select_user_group(
     if not group:
         raise HTTPException(status_code=404, detail="Группа не найдена")
 
-    username = payload.username or user.username
-    full_name = payload.full_name or user.full_name
+    # Длина ограничена колонками базы (PostgreSQL, в отличие от SQLite, длинное значение не примет)
+    username = (payload.username or user.username or "")[:64] or None
+    full_name = (payload.full_name or user.full_name or "").strip()[:256] or None
 
     stmt = select(Student).where(Student.telegram_id == telegram_id)
     student = (await session.execute(stmt)).scalar_one_or_none()
@@ -749,8 +750,8 @@ async def create_help_request(
 
     new_req = HelpRequest(
         author_id=user.id,
-        author_username=data.author_username or user.username,
-        author_name=data.author_name or user.full_name,
+        author_username=(data.author_username or user.username or "")[:64] or None,
+        author_name=((data.author_name or user.full_name or "").strip() or "Студент МАИ")[:256],
         course=data.course,
         subject_id=data.subject_id,
         topic=topic,
@@ -912,7 +913,7 @@ async def take_help_request(
 ):
     if payload.helper_id is not None and payload.helper_id != user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Нельзя откликаться от имени другого пользователя")
-    helper_name = (payload.helper_name or user.full_name).strip()[:128] or "Студент МАИ"
+    helper_name = (payload.helper_name or user.full_name or "").strip()[:256] or "Студент МАИ"
     helper_username = _safe_username(payload.helper_username or user.username) or None
 
     req = (

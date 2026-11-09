@@ -4,7 +4,7 @@
 
 - **Backend:** FastAPI (Python 3.12, Uvicorn)
 - **Бот:** aiogram 3.x (polling)
-- **БД:** SQLite через SQLAlchemy (async) и aiosqlite, рабочий файл `mai.db`, файлы к заданиям в `uploads/`
+- **БД:** PostgreSQL через SQLAlchemy (async) и asyncpg; файлы к заданиям в `uploads/`. Для тестов — SQLite в памяти
 - **Frontend:** Vanilla HTML/CSS/JS и Telegram WebApp SDK (`webapp/`)
 - **Парсер:** httpx и BeautifulSoup4, расписание берётся с mai.ru
 
@@ -33,7 +33,7 @@ python -m uvicorn main:app --reload
 | Переменная | Назначение |
 |---|---|
 | `BOT_TOKEN` | токен бота от @BotFather, нужен для запуска бота и проверки подписи Mini App. Никому не показывать |
-| `DB_URL` | адрес базы, по умолчанию `sqlite+aiosqlite:///mai.db` |
+| `DB_URL` | адрес базы: `postgresql+asyncpg://user:password@localhost:5432/mai_journal_db` |
 | `OWNER_IDS` | Telegram ID основателей через запятую (роли, модерация, управление заданиями любой группы) |
 | `WEBAPP_URL` | публичный HTTPS-адрес приложения. Telegram не открывает Mini App по `http://` |
 | `UPLOAD_DIR` | папка для файлов к заданиям, по умолчанию `uploads` |
@@ -139,7 +139,21 @@ open ──отклик──> in_progress ──> closed      (вопрос р�
 python -m pytest
 ```
 
-Тесты используют базу в памяти и не обращаются к mai.ru и Telegram.
+Тесты используют SQLite в памяти и не обращаются к mai.ru и Telegram. Прогон на PostgreSQL
+(таблицы создаются в отдельной схеме `pytest_suite`, рабочие данные не трогаются):
+
+```bash
+TEST_DATABASE_URL=postgresql+asyncpg://mai_journal:ПАРОЛЬ@localhost:5432/mai_journal_db python -m pytest
+```
+
+## Перенос данных из SQLite
+
+```bash
+python -m scripts.migrate_sqlite_to_pg --sqlite mai_journal.db
+```
+
+Таблицы в PostgreSQL создаются по моделям, id сохраняются. Если в PostgreSQL уже есть данные, скрипт
+остановится (флаг `--replace` очищает таблицы перед переносом). Файл SQLite не изменяется.
 
 ## Структура проекта
 

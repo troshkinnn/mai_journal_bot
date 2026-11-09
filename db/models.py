@@ -37,7 +37,7 @@ class Student(Base):
     telegram_id = Column(BigInteger, unique=True, nullable=False, index=True)
     group_id = Column(Integer, ForeignKey("groups.id"), nullable=True)
     username = Column(String(64), nullable=True)
-    full_name = Column(String(128), nullable=False, default="Студент МАИ")
+    full_name = Column(String(256), nullable=False, default="Студент МАИ")
     role = Column(String(32), default="student")  # student, zam_starosty, starosta, curator
 
     # Синоним для совместимости со старыми запросами к User/GroupMember
@@ -51,8 +51,8 @@ class Subject(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     group_id = Column(Integer, ForeignKey("groups.id"), nullable=False)
-    name = Column(String(150), nullable=False)
-    teacher = Column(String(128), nullable=True)
+    name = Column(String(300), nullable=False)
+    teacher = Column(String(512), nullable=True)
 
     group = relationship("Group", back_populates="subjects")
     homeworks = relationship("Homework", back_populates="subject", cascade="all, delete-orphan")
@@ -70,10 +70,10 @@ class Lesson(Base):
     time_start = Column(String(5), nullable=False)   # "09:00"
     time_end = Column(String(5), nullable=False)     # "10:30"
 
-    name = Column(String(150), nullable=False)
-    lesson_type = Column(String(32), nullable=True)  # "ЛК", "ПЗ", "ЛР"
-    room = Column(String(32), nullable=True)         # "314", "каф. 801"
-    teacher_name = Column(String(128), nullable=True)
+    name = Column(String(300), nullable=False)
+    lesson_type = Column(String(64), nullable=True)  # "ЛК", "ПЗ", "ЛР"
+    room = Column(String(128), nullable=True)         # "314", "каф. 801"
+    teacher_name = Column(String(512), nullable=True)
 
     # Синоним поля name для совместимости со старыми запросами
     title = synonym("name")
@@ -140,7 +140,7 @@ class HelpRequest(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     author_id = Column(BigInteger, nullable=False)
     author_username = Column(String(64), nullable=True)
-    author_name = Column(String(128), nullable=False)
+    author_name = Column(String(256), nullable=False)
     course = Column(Integer, nullable=False)
     subject_id = Column(Integer, ForeignKey("subjects.id"), nullable=False)
     topic = Column(String(200), nullable=False)
@@ -150,7 +150,7 @@ class HelpRequest(Base):
     # Telegram ID помощника, взявшего заявку (заполняется в take, сбрасывается при возврате в поиск)
     helper_id = Column(BigInteger, nullable=True)
     # Имя и username помощника на момент отклика: для профиля автора и рейтинга помощников
-    helper_name = Column(String(128), nullable=True)
+    helper_name = Column(String(256), nullable=True)
     helper_username = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=utcnow)
 

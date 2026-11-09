@@ -1,6 +1,8 @@
 import asyncio
 from contextlib import asynccontextmanager
+import hashlib
 import logging
+import re
 from pathlib import Path
 
 from aiogram import Bot, Dispatcher
@@ -10,9 +12,9 @@ from aiogram.types import MenuButtonWebApp, WebAppInfo
 from aiogram.fsm.storage.memory import MemoryStorage
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from api.routes import router as api_router
@@ -160,7 +162,40 @@ app.include_router(api_router)
 webapp_dir = Path(__file__).resolve().parent / "webapp"
 app.mount("/webapp", StaticFiles(directory=str(webapp_dir)), name="webapp")
 
+# Кэш статики. Без Cache-Control браузер, WebView Telegram и Cloudflare (туннель) кэшируют
+# css/js «на глаз» и после обновления отдают старые стили к новой разметке — страница
+# выглядит без стилей. Поэтому: ссылки на css/js в index.html получают версию по хэшу
+# содержимого (?v=...), а сама страница и статика отдаются с no-cache (проверка ETag).
+_ASSET_REF = re.compile(r'(/webapp/(?:css|js)/[\w.-]+\.(?:css|js))\?v=[\w-]+')
+_asset_cache: dict = {"key": None, "version": ""}
 
-@app.get("/")
+
+def asset_version() -> str:
+    """Короткий хэш содержимого css/js. Пересчитывается, только если файлы изменились."""
+    files = sorted(p for p in webapp_dir.rglob("*") if p.suffix in (".css", ".js", ".html"))
+    key = tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in files)
+    if key != _asset_cache["key"]:
+        digest = hashlib.sha256()
+        for p in files:
+            digest.update(p.read_bytes())
+        _asset_cache.update(key=key, version=digest.hexdigest()[:10])
+    return _asset_cache["version"]
+
+
+def render_index() -> str:
+    html = (webapp_dir / "index.html").read_text(encoding="utf-8")
+    return _ASSET_REF.sub(lambda m: f"{m.group(1)}?v={asset_version()}", html)
+
+
+@app.middleware("http")
+async def no_stale_static(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.startswith("/webapp/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+@app.get("/", response_class=HTMLResponse)
 async def root():
-    return FileResponse(webapp_dir / "index.html")
+    return HTMLResponse(render_index())

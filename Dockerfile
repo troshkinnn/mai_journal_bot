@@ -1,5 +1,6 @@
 # Дневник МАИ: FastAPI + Telegram-бот в одном процессе.
-# База SQLite и файлы к заданиям лежат в /data (подключается как volume, см. docker-compose.yml).
+# База — PostgreSQL (DB_URL, в docker-compose.yml это сервис db).
+# Файлы к заданиям лежат в /data (подключается как volume).
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -7,7 +8,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     TZ=Europe/Moscow \
-    DB_URL=sqlite+aiosqlite:////data/mai.db \
     UPLOAD_DIR=/data/uploads
 
 WORKDIR /app

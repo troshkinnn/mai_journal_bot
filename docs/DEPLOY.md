@@ -1,7 +1,8 @@
 # Развёртывание в Docker
 
-Сервер, бот и планировщик работают в одном контейнере. База SQLite и файлы к заданиям
-хранятся в volume `mai-data` (папка `/data` внутри контейнера) и переживают пересборку.
+Сервер, бот и планировщик работают в контейнере `app`, база — в контейнере `db` (PostgreSQL 18).
+Данные PostgreSQL хранятся в volume `pg-data`, файлы к заданиям — в volume `mai-data` (`/data` в `app`);
+оба переживают пересборку.
 
 ## 1. Подготовка
 
@@ -9,8 +10,13 @@
 cp .env.example .env
 ```
 
-Заполни `BOT_TOKEN`, `OWNER_IDS`, `WEBAPP_URL`. `DB_URL` и `UPLOAD_DIR` в Docker задаются в
-`docker-compose.yml` и указывают на volume, менять их не нужно.
+Заполни `BOT_TOKEN`, `OWNER_IDS`, `WEBAPP_URL` и добавь пароль базы:
+
+```env
+POSTGRES_PASSWORD=надёжный_пароль
+```
+
+`DB_URL` и `UPLOAD_DIR` в Docker собираются в `docker-compose.yml` (база — контейнер `db`), менять их не нужно.
 
 ## 2. Запуск на сервере с доменом
 
@@ -54,15 +60,20 @@ docker compose up -d --build
 ## 5. Резервная копия
 
 ```bash
-docker compose exec app python -c "import sqlite3; sqlite3.connect('/data/mai.db').backup(sqlite3.connect('/data/backup.db'))"
-docker compose cp app:/data/backup.db ./backup.db
+docker compose exec db pg_dump -U mai_journal -Fc mai_journal_db > backup.dump
 docker compose cp app:/data/uploads ./uploads-backup
 ```
 
-## 6. Перенос существующей базы в контейнер
+Восстановление: `docker compose exec -T db pg_restore -U mai_journal -d mai_journal_db --clean < backup.dump`.
+
+## 6. Перенос данных в контейнер
+
+Из старой базы SQLite:
 
 ```bash
 docker compose up -d --build
-docker compose cp ./mai.db app:/data/mai.db
-docker compose restart app
+docker compose cp ./mai_journal.db app:/tmp/old.db
+docker compose exec app python -m scripts.migrate_sqlite_to_pg --sqlite /tmp/old.db
 ```
+
+Из локального PostgreSQL: `pg_dump` на старой машине и `pg_restore` в контейнер, как в разделе 5.

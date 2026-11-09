@@ -14,7 +14,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from api.routes import router as api_router
@@ -196,6 +196,13 @@ async def no_stale_static(request: Request, call_next):
     return response
 
 
-@app.get("/", response_class=HTMLResponse)
+# HEAD нужен сервисам проверки доступности (мониторинг, туннели), иначе они видят 405
+@app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def root():
     return HTMLResponse(render_index())
+
+
+# Браузеры запрашивают /favicon.ico сами, даже при <link rel="icon">
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    return FileResponse(webapp_dir / "favicon.svg", media_type="image/svg+xml")

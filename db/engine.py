@@ -37,7 +37,11 @@ session_maker = async_sessionmaker(
 # SQLite не добавляет, поэтому при старте дописываем недостающие через ALTER TABLE.
 # Формат: {таблица: {колонка: тип}}
 MISSING_COLUMNS = {
-    "help_requests": {"helper_id": "BIGINT"},
+    "help_requests": {
+        "helper_id": "BIGINT",
+        "helper_name": "VARCHAR(128)",
+        "helper_username": "VARCHAR(64)",
+    },
 }
 
 

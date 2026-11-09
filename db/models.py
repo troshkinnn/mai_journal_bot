@@ -92,10 +92,10 @@ class Homework(Base):
     subject = relationship("Subject", back_populates="homeworks")
     done_marks = relationship("HomeworkDone", back_populates="homework", cascade="all, delete-orphan")
     attachments = relationship(
-        "HomeworkAttachment",
+        "Attachment",
         back_populates="homework",
         cascade="all, delete-orphan",
-        order_by="HomeworkAttachment.id",
+        order_by="Attachment.id",
     )
 
 
@@ -112,21 +112,26 @@ class HomeworkDone(Base):
     homework = relationship("Homework", back_populates="done_marks")
 
 
-class HomeworkAttachment(Base):
-    """Файл к заданию (jpg, png, pdf). Сам файл лежит в config.upload_dir под именем stored_name."""
-    __tablename__ = "homework_attachments"
+class Attachment(Base):
+    """Файл к заданию или к заявке взаимопомощи. Сам файл лежит в config.upload_dir под именем stored_name.
+
+    Заполнено ровно одно из полей homework_id / help_request_id.
+    """
+    __tablename__ = "attachments"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    homework_id = Column(Integer, ForeignKey("homeworks.id", ondelete="CASCADE"), nullable=False, index=True)
+    homework_id = Column(Integer, ForeignKey("homeworks.id", ondelete="CASCADE"), nullable=True, index=True)
+    help_request_id = Column(Integer, ForeignKey("help_requests.id", ondelete="CASCADE"), nullable=True, index=True)
     # Случайное имя файла на диске, оно же часть ссылки на скачивание (не угадывается)
     stored_name = Column(String(64), unique=True, nullable=False)
     filename = Column(String(255), nullable=False)      # исходное имя для пользователя
-    content_type = Column(String(64), nullable=False)
-    size = Column(Integer, nullable=False)
+    content_type = Column(String(128), nullable=False)
+    size = Column(BigInteger, nullable=False)
     uploaded_by = Column(BigInteger, nullable=True)
     created_at = Column(DateTime, default=utcnow)
 
     homework = relationship("Homework", back_populates="attachments")
+    help_request = relationship("HelpRequest", back_populates="attachments")
 
 
 class HelpRequest(Base):
@@ -144,9 +149,18 @@ class HelpRequest(Base):
     status = Column(String(32), default="open")
     # Telegram ID помощника, взявшего заявку (заполняется в take, сбрасывается при возврате в поиск)
     helper_id = Column(BigInteger, nullable=True)
+    # Имя и username помощника на момент отклика: для профиля автора и рейтинга помощников
+    helper_name = Column(String(128), nullable=True)
+    helper_username = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=utcnow)
 
     subject = relationship("Subject", back_populates="help_requests")
+    attachments = relationship(
+        "Attachment",
+        back_populates="help_request",
+        cascade="all, delete-orphan",
+        order_by="Attachment.id",
+    )
 
 
 # ================= АЛИАСЫ ДЛЯ СОВМЕСТИМОСТИ =================
@@ -154,3 +168,4 @@ class HelpRequest(Base):
 User = Student
 GroupMember = Student
 StudyEvent = Lesson
+HomeworkAttachment = Attachment

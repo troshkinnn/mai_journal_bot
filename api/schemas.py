@@ -96,6 +96,11 @@ class HelpRequestRead(BaseModel):
     description: str
     status: str
     created_at: Optional[str] = None
+    attachments: List["AttachmentRead"] = []
+    # Помощник: заполняется только в «моих заявках» (автору нужно знать, кому писать)
+    helper_id: Optional[int] = None
+    helper_name: Optional[str] = None
+    helper_username: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -109,3 +114,29 @@ class HelpTakePayload(BaseModel):
     helper_id: Optional[int] = None  # необязателен: берётся из подписи initData
     helper_username: Optional[str] = None
     helper_name: Optional[str] = None
+
+
+class HelperRatingItem(BaseModel):
+    place: int
+    name: str
+    username: Optional[str] = None
+    helped: int  # сколько заявок с этим помощником авторы отметили «вопрос решён»
+    is_me: bool = False
+
+
+class HelperRating(BaseModel):
+    top: List[HelperRatingItem]
+    me: Optional[HelperRatingItem] = None
+
+
+class RoleAssign(BaseModel):
+    telegram_id: int
+    group_id: int
+    role: str  # student | zam_starosty | starosta | curator
+
+
+class GroupMemberRead(BaseModel):
+    telegram_id: int
+    full_name: Optional[str] = None
+    username: Optional[str] = None
+    role: str

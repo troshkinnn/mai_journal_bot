@@ -117,8 +117,11 @@ async def test_upload_type_is_detected_by_content(client):
     # html под видом картинки отклоняется
     r = await _upload(client, hw_id, b"<html><script>alert(1)</script>", "evil.png")
     assert r.status_code == 415
-    # настоящий png с чужим расширением сохраняется как .png
-    r = await _upload(client, hw_id, PNG, "../../etc/passwd.exe")
+    # неразрешённое расширение отклоняется, даже если внутри картинка
+    r = await _upload(client, hw_id, PNG, "photo.exe")
+    assert r.status_code == 415
+    # путь в имени файла отбрасывается
+    r = await _upload(client, hw_id, PNG, "../../etc/passwd.png")
     assert r.status_code == 200 and r.json()["filename"] == "passwd.png"
 
 
@@ -128,10 +131,11 @@ async def test_upload_limits(client, monkeypatch):
     hw_id = await _hw(client)
     assert (await _upload(client, hw_id, b"")).status_code == 400
 
-    monkeypatch.setattr(att, "MAX_ATTACHMENT_SIZE", 100)
+    monkeypatch.setattr(att, "MAX_SIZE_PRIVILEGED", 100)
+    monkeypatch.setattr(att, "CHUNK", 16)  # проверяем, что лимит работает и при потоковой записи
     assert (await _upload(client, hw_id, PNG + b"\x00" * 100)).status_code == 413
 
-    monkeypatch.setattr(att, "MAX_ATTACHMENTS_PER_HOMEWORK", 2)
+    monkeypatch.setattr(att, "MAX_ATTACHMENTS_PER_ITEM", 2)
     assert (await _upload(client, hw_id)).status_code == 200
     assert (await _upload(client, hw_id)).status_code == 200
     assert (await _upload(client, hw_id)).status_code == 400

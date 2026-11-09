@@ -6,11 +6,15 @@ import time
 from datetime import datetime
 from typing import Annotated, List, Optional
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from api.schemas import (
+    AttachmentRead,
     GroupCreate,
     GroupRead,
     HelpRequestCreate,
@@ -24,10 +28,20 @@ from api.schemas import (
     UserGroupSelect,
 )
 from common.access import is_bot_owner, is_group_representative
-from common.security import TelegramUser, verify_telegram_auth
+from common.security import TelegramUser, optional_telegram_auth, verify_telegram_auth
 from db.engine import session_maker
 from db.queries import HELP_STATUS_REMOVED
-from db.models import Group, HelpRequest, Homework, Lesson, Student, Subject
+from db.models import (
+    Group,
+    HelpRequest,
+    Homework,
+    HomeworkAttachment,
+    HomeworkDone,
+    Lesson,
+    Student,
+    Subject,
+)
+from services import attachments as att
 from services.mai_parser import normalize_group_name
 from services.help_notifications import schedule_status_notification
 from services.moderation import schedule_owner_notification
@@ -46,6 +60,8 @@ HELP_NOTIFY_TIMEOUT = 10
 
 # Проверенный пользователь Telegram из заголовка Authorization: tma <initData>
 CurrentUser = Annotated[TelegramUser, Depends(verify_telegram_auth)]
+# То же для эндпоинтов чтения: None, если заголовка нет или подпись неверна
+OptionalUser = Annotated[Optional[TelegramUser], Depends(optional_telegram_auth)]
 
 MAX_HOMEWORK_TEXT = 2000
 
@@ -169,8 +185,12 @@ async def select_user_group(
 @router.get("/user/{telegram_id}/group")
 async def get_user_group(
     telegram_id: int,
+    user: CurrentUser,
     session: AsyncSession = Depends(get_db_session),
 ):
+    # Группу и роль можно узнать только о себе (основатели видят всех)
+    if telegram_id != user.id and not is_bot_owner(user.id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Можно узнать только свою группу")
     stmt = (
         select(Group.id, Group.name, Student.role)
         .join(Student, Student.group_id == Group.id)
@@ -247,26 +267,57 @@ async def get_subjects(group_id: int, session: AsyncSession = Depends(get_db_ses
 
 
 @router.get("/homework/{group_id}", response_model=List[HomeworkRead])
-async def get_homeworks(group_id: int, session: AsyncSession = Depends(get_db_session)):
+async def get_homeworks(
+    group_id: int,
+    user: OptionalUser,
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Задания группы. С заголовком авторизации у каждого задания есть личная отметка done."""
     stmt = (
         select(Homework, Subject.name.label("subject_name"))
         .join(Subject, Homework.subject_id == Subject.id)
+        .options(selectinload(Homework.attachments))
         .where(Subject.group_id == group_id)
+        .order_by(Homework.deadline.is_(None), Homework.deadline, Homework.id)
     )
     rows = (await session.execute(stmt)).all()
 
-    homework_list = []
-    for hw, subj_name in rows:
-        homework_list.append(
-            HomeworkRead(
-                id=hw.id,
-                subject_id=hw.subject_id,
-                subject_name=subj_name,
-                text=hw.text,
-                deadline=str(hw.deadline) if hw.deadline else None,
-            )
+    done_ids: set[int] = set()
+    if user and rows:
+        done_ids = set(
+            (
+                await session.execute(
+                    select(HomeworkDone.homework_id).where(
+                        HomeworkDone.telegram_id == user.id,
+                        HomeworkDone.homework_id.in_([hw.id for hw, _ in rows]),
+                    )
+                )
+            ).scalars()
         )
-    return homework_list
+
+    return [_homework_read(hw, subj_name, hw.id in done_ids) for hw, subj_name in rows]
+
+
+def _attachment_read(a: HomeworkAttachment) -> AttachmentRead:
+    return AttachmentRead(
+        id=a.id,
+        filename=a.filename,
+        content_type=a.content_type,
+        size=a.size,
+        url=f"/api/attachments/{a.stored_name}",
+    )
+
+
+def _homework_read(hw: Homework, subject_name: Optional[str], done: bool = False) -> HomeworkRead:
+    return HomeworkRead(
+        id=hw.id,
+        subject_id=hw.subject_id,
+        subject_name=subject_name,
+        text=hw.text,
+        deadline=str(hw.deadline) if hw.deadline else None,
+        done=done,
+        attachments=[_attachment_read(a) for a in hw.attachments],
+    )
 
 
 def _parse_deadline(value: Optional[str]) -> Optional[str]:
@@ -282,6 +333,29 @@ def _parse_deadline(value: Optional[str]) -> Optional[str]:
             detail="Дедлайн должен быть в формате YYYY-MM-DD",
         )
     return value
+
+
+async def _get_homework_with_group(session: AsyncSession, hw_id: int) -> tuple[Homework, int]:
+    """Задание и id его группы или 404."""
+    row = (
+        await session.execute(
+            select(Homework, Subject.group_id)
+            .join(Subject, Homework.subject_id == Subject.id)
+            .options(selectinload(Homework.attachments))
+            .where(Homework.id == hw_id)
+        )
+    ).first()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Задание не найдено")
+    return row[0], row[1]
+
+
+async def _require_representative(session: AsyncSession, user_id: int, group_id: int, action: str) -> None:
+    if not await is_group_representative(session, user_id, group_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"{action} могут только староста, заместитель и куратор группы",
+        )
 
 
 @router.post("/homework", response_model=HomeworkRead)
@@ -309,25 +383,14 @@ async def create_homework(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Дисциплина не относится к этой группе",
         )
-    if not await is_group_representative(session, user.id, data.group_id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Добавлять задания могут только староста, заместитель и куратор группы",
-        )
+    await _require_representative(session, user.id, data.group_id, "Добавлять задания")
 
     subject_name = subject.name
     hw = Homework(subject_id=subject.id, text=text, deadline=deadline)
     session.add(hw)
     await session.commit()
-    await session.refresh(hw)
-
-    return HomeworkRead(
-        id=hw.id,
-        subject_id=hw.subject_id,
-        subject_name=subject_name,
-        text=hw.text,
-        deadline=str(hw.deadline) if hw.deadline else None,
-    )
+    hw, _ = await _get_homework_with_group(session, hw.id)
+    return _homework_read(hw, subject_name)
 
 
 @router.delete("/homework/{hw_id}")
@@ -336,26 +399,167 @@ async def delete_homework(
     user: CurrentUser,
     session: AsyncSession = Depends(get_db_session),
 ):
+    """Удалить задание у всей группы (вместе с отметками и файлами). Только представители группы."""
+    hw, group_id = await _get_homework_with_group(session, hw_id)
+    await _require_representative(session, user.id, group_id, "Удалять задания")
+
+    stored_names = [a.stored_name for a in hw.attachments]
+    await session.execute(delete(HomeworkDone).where(HomeworkDone.homework_id == hw_id))
+    await session.execute(delete(HomeworkAttachment).where(HomeworkAttachment.homework_id == hw_id))
+    await session.execute(delete(Homework).where(Homework.id == hw_id))
+    await session.commit()
+    att.remove_files(stored_names)
+    return {"status": "ok"}
+
+
+# ---------- личная отметка «Выполнено» ----------
+
+async def _require_group_member(session: AsyncSession, user_id: int, group_id: int) -> None:
+    if is_bot_owner(user_id):
+        return
+    member_group = (
+        await session.execute(select(Student.group_id).where(Student.telegram_id == user_id))
+    ).scalar_one_or_none()
+    if member_group != group_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Отмечать можно только задания своей группы",
+        )
+
+
+@router.post("/homework/{hw_id}/done")
+async def mark_homework_done(
+    hw_id: int,
+    user: CurrentUser,
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Отметить задание выполненным только для себя. Повторная отметка не ошибка."""
+    _, group_id = await _get_homework_with_group(session, hw_id)
+    await _require_group_member(session, user.id, group_id)
+
+    exists = (
+        await session.execute(
+            select(HomeworkDone.id).where(HomeworkDone.homework_id == hw_id, HomeworkDone.telegram_id == user.id)
+        )
+    ).first()
+    if not exists:
+        session.add(HomeworkDone(homework_id=hw_id, telegram_id=user.id))
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()  # параллельный двойной тап: отметка уже есть
+    return {"status": "ok", "done": True}
+
+
+@router.delete("/homework/{hw_id}/done")
+async def unmark_homework_done(
+    hw_id: int,
+    user: CurrentUser,
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Снять свою отметку «Выполнено»."""
+    await _get_homework_with_group(session, hw_id)
+    await session.execute(
+        delete(HomeworkDone).where(HomeworkDone.homework_id == hw_id, HomeworkDone.telegram_id == user.id)
+    )
+    await session.commit()
+    return {"status": "ok", "done": False}
+
+
+# ---------- файлы к заданиям ----------
+
+@router.post("/homework/{hw_id}/attachments", response_model=AttachmentRead)
+async def upload_attachment(
+    hw_id: int,
+    user: CurrentUser,
+    file: UploadFile = File(...),
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Прикрепить jpg, png или pdf до 5 МБ. Только представители группы, до 5 файлов на задание."""
+    hw, group_id = await _get_homework_with_group(session, hw_id)
+    await _require_representative(session, user.id, group_id, "Прикреплять файлы")
+
+    if len(hw.attachments) >= att.MAX_ATTACHMENTS_PER_HOMEWORK:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"К заданию можно прикрепить не больше {att.MAX_ATTACHMENTS_PER_HOMEWORK} файлов",
+        )
+
+    # Читаем на байт больше лимита, чтобы не держать в памяти огромный файл целиком
+    data = await file.read(att.MAX_ATTACHMENT_SIZE + 1)
+    if len(data) > att.MAX_ATTACHMENT_SIZE:
+        raise HTTPException(status_code=413, detail="Файл больше 5 МБ")
+    if not data:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Файл пустой")
+    detected = att.detect_type(data)
+    if not detected:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Поддерживаются только jpg, png и pdf",
+        )
+    mime, ext = detected
+
+    stored_name = att.save_file(data, ext)
+    attachment = HomeworkAttachment(
+        homework_id=hw_id,
+        stored_name=stored_name,
+        filename=att.clean_filename(file.filename, ext),
+        content_type=mime,
+        size=len(data),
+        uploaded_by=user.id,
+    )
+    session.add(attachment)
+    try:
+        await session.commit()
+    except Exception:
+        att.remove_files([stored_name])
+        raise
+    return _attachment_read(attachment)
+
+
+@router.get("/attachments/{stored_name}")
+async def download_attachment(stored_name: str, session: AsyncSession = Depends(get_db_session)):
+    """Отдать файл. Ссылка содержит случайное имя, поэтому открывается без заголовка
+    авторизации: картинка в теге img и PDF во внешнем браузере заголовок передать не могут."""
+    a = (
+        await session.execute(select(HomeworkAttachment).where(HomeworkAttachment.stored_name == stored_name))
+    ).scalar_one_or_none()
+    path = att.file_path(stored_name) if a else None
+    if not a or not path:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Файл не найден")
+    return FileResponse(
+        path,
+        media_type=a.content_type,
+        filename=a.filename,
+        content_disposition_type="inline",
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=86400"},
+    )
+
+
+@router.delete("/attachments/{attachment_id}")
+async def delete_attachment(
+    attachment_id: int,
+    user: CurrentUser,
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Открепить файл от задания. Только представители группы."""
     row = (
         await session.execute(
-            select(Homework, Subject.group_id)
+            select(HomeworkAttachment, Subject.group_id)
+            .join(Homework, HomeworkAttachment.homework_id == Homework.id)
             .join(Subject, Homework.subject_id == Subject.id)
-            .where(Homework.id == hw_id)
+            .where(HomeworkAttachment.id == attachment_id)
         )
     ).first()
     if not row:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Задание не найдено",
-        )
-    hw, group_id = row
-    if not await is_group_representative(session, user.id, group_id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Удалять задания могут только староста, заместитель и куратор группы",
-        )
-    await session.delete(hw)
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Файл не найден")
+    attachment, group_id = row
+    await _require_representative(session, user.id, group_id, "Удалять файлы")
+
+    stored_name = attachment.stored_name
+    await session.execute(delete(HomeworkAttachment).where(HomeworkAttachment.id == attachment_id))
     await session.commit()
+    att.remove_files([stored_name])
     return {"status": "ok"}
 
 
@@ -459,13 +663,16 @@ async def create_help_request(
 
 @router.get("/help-requests/my", response_model=List[HelpRequestRead])
 async def get_my_help_requests(
-    user_id: int = Query(...),
+    user: CurrentUser,
+    user_id: Optional[int] = Query(None, description="Необязателен: берётся из подписи initData"),
     session: AsyncSession = Depends(get_db_session),
 ):
+    if user_id is not None and user_id != user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Можно смотреть только свои заявки")
     stmt = (
         select(HelpRequest, Subject.name.label("subject_name"))
         .outerjoin(Subject, HelpRequest.subject_id == Subject.id)
-        .where(HelpRequest.author_id == user_id)
+        .where(HelpRequest.author_id == user.id)
         .order_by(HelpRequest.created_at.desc())
     )
     rows = (await session.execute(stmt)).all()

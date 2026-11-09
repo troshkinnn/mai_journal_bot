@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import (
     BigInteger,
     Column,
@@ -7,10 +7,16 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import relationship, synonym
 
 from db.engine import Base
+
+
+def utcnow() -> datetime:
+    """Текущее время UTC без часового пояса (как хранит SQLite), без устаревшего datetime.utcnow()."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 class Group(Base):
@@ -32,7 +38,7 @@ class Student(Base):
     group_id = Column(Integer, ForeignKey("groups.id"), nullable=True)
     username = Column(String(64), nullable=True)
     full_name = Column(String(128), nullable=False, default="Студент МАИ")
-    role = Column(String(32), default="student")  # student, headman, admin
+    role = Column(String(32), default="student")  # student, zam_starosty, starosta, curator
 
     # Синоним для совместимости со старыми запросами к User/GroupMember
     user_id = synonym("telegram_id")
@@ -60,7 +66,7 @@ class Lesson(Base):
     group_id = Column(Integer, ForeignKey("groups.id"), nullable=False)
 
     date = Column(String(10), nullable=False)        # "YYYY-MM-DD"
-    day_of_week = Column(Integer, nullable=False)    # 0 (пн) .. 5 (сб)
+    day_of_week = Column(Integer, nullable=False)    # 0 (пн) .. 6 (вс)
     time_start = Column(String(5), nullable=False)   # "09:00"
     time_end = Column(String(5), nullable=False)     # "10:30"
 
@@ -84,6 +90,43 @@ class Homework(Base):
     deadline = Column(String(20), nullable=True)
 
     subject = relationship("Subject", back_populates="homeworks")
+    done_marks = relationship("HomeworkDone", back_populates="homework", cascade="all, delete-orphan")
+    attachments = relationship(
+        "HomeworkAttachment",
+        back_populates="homework",
+        cascade="all, delete-orphan",
+        order_by="HomeworkAttachment.id",
+    )
+
+
+class HomeworkDone(Base):
+    """Личная отметка «Выполнено»: студент скрывает задание у себя, у остальных оно остаётся."""
+    __tablename__ = "homework_done"
+    __table_args__ = (UniqueConstraint("homework_id", "telegram_id", name="uq_homework_done"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    homework_id = Column(Integer, ForeignKey("homeworks.id", ondelete="CASCADE"), nullable=False, index=True)
+    telegram_id = Column(BigInteger, nullable=False, index=True)
+    created_at = Column(DateTime, default=utcnow)
+
+    homework = relationship("Homework", back_populates="done_marks")
+
+
+class HomeworkAttachment(Base):
+    """Файл к заданию (jpg, png, pdf). Сам файл лежит в config.upload_dir под именем stored_name."""
+    __tablename__ = "homework_attachments"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    homework_id = Column(Integer, ForeignKey("homeworks.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Случайное имя файла на диске, оно же часть ссылки на скачивание (не угадывается)
+    stored_name = Column(String(64), unique=True, nullable=False)
+    filename = Column(String(255), nullable=False)      # исходное имя для пользователя
+    content_type = Column(String(64), nullable=False)
+    size = Column(Integer, nullable=False)
+    uploaded_by = Column(BigInteger, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+
+    homework = relationship("Homework", back_populates="attachments")
 
 
 class HelpRequest(Base):
@@ -101,7 +144,7 @@ class HelpRequest(Base):
     status = Column(String(32), default="open")
     # Telegram ID помощника, взявшего заявку (заполняется в take, сбрасывается при возврате в поиск)
     helper_id = Column(BigInteger, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
     subject = relationship("Subject", back_populates="help_requests")
 

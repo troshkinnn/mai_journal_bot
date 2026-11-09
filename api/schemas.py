@@ -1,5 +1,5 @@
-from typing import Optional
-from pydantic import BaseModel
+from typing import List, Optional
+from pydantic import BaseModel, ConfigDict
 
 
 class GroupBase(BaseModel):
@@ -13,8 +13,7 @@ class GroupCreate(GroupBase):
 class GroupRead(GroupBase):
     id: int
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class UserGroupSelect(BaseModel):
@@ -30,8 +29,7 @@ class SubjectRead(BaseModel):
     name: str
     teacher: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class HomeworkCreate(BaseModel):
@@ -41,15 +39,25 @@ class HomeworkCreate(BaseModel):
     deadline: Optional[str] = None  # Формат: YYYY-MM-DD
 
 
+class AttachmentRead(BaseModel):
+    id: int
+    filename: str
+    content_type: str
+    size: int
+    url: str  # ссылка на скачивание, открывается без заголовка авторизации
+
+
 class HomeworkRead(BaseModel):
     id: int
     subject_id: int
     subject_name: Optional[str] = None
     text: str
     deadline: Optional[str] = None
+    # Личная отметка «Выполнено» текущего пользователя (false, если запрос без авторизации)
+    done: bool = False
+    attachments: List[AttachmentRead] = []
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class LessonRead(BaseModel):
@@ -63,8 +71,7 @@ class LessonRead(BaseModel):
     room: Optional[str] = None
     teacher_name: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class HelpRequestCreate(BaseModel):
@@ -90,8 +97,7 @@ class HelpRequestRead(BaseModel):
     status: str
     created_at: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class StatusUpdate(BaseModel):

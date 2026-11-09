@@ -88,8 +88,8 @@ async def test_endpoint_rejects_garbage_init_data(client):
 
 @pytest.mark.anyio
 async def test_endpoint_accepts_valid_header(client):
-    r = await client.get("/api/user/100/group")  # GET открыт, заголовок не нужен
-    assert r.status_code == 200
     h = auth(100)
+    assert (await client.get("/api/user/100/group")).status_code == 401  # роль без подписи не отдаётся
+    assert (await client.get("/api/user/100/group", headers=h)).status_code == 200
     r = await client.post("/api/homework", json={"group_id": 1, "subject_id": 1, "text": "ok"}, headers=h)
     assert r.status_code == 200

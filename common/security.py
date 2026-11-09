@@ -125,6 +125,25 @@ async def verify_telegram_auth(authorization: Optional[str] = Depends(_auth_head
         raise unauthorized(f"Недействительные данные авторизации: {e}")
 
 
+async def optional_telegram_auth(
+    authorization: Optional[str] = Depends(_auth_header),
+) -> Optional[TelegramUser]:
+    """Для эндпоинтов чтения: пользователь, если заголовок есть и подпись верна, иначе None.
+
+    Ошибку не бросает: список заданий должен открываться и без авторизации,
+    просто без личных отметок «Выполнено».
+    """
+    if not authorization or not config.bot_token:
+        return None
+    scheme, _, value = authorization.partition(" ")
+    if scheme.lower() != "tma" or not value.strip():
+        return None
+    try:
+        return validate_init_data(value.strip(), config.bot_token)
+    except ValueError:
+        return None
+
+
 def sign_init_data(
     bot_token: str,
     user: dict,

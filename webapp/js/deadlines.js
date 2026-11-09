@@ -1,9 +1,6 @@
 // deadlines.js: задания группы, личная отметка «Выполнено», создание и удаление,
 // файлы к заданиям, фильтр по предмету и шторка заданий из расписания.
 
-const MAX_FILES = 5;
-const MAX_FILE_SIZE = 5 * 1024 * 1024;
-const ALLOWED_FILE_TYPES = ['image/jpeg', 'image/png', 'application/pdf'];
 const SOON_DAYS = 3; // срок через столько дней и ближе выделяется жёлтым
 
 let homeworkCache = [];
@@ -12,7 +9,6 @@ let canManageHomework = false;
 let deadlineSubjectFilter = null; // название предмета из расписания или null
 let showDoneHomework = false;
 let sheetSubjectName = null;     // предмет открытой шторки
-let pendingFiles = [];           // файлы, выбранные в окне «Новое задание»
 
 // ===== Даты =====
 
@@ -106,34 +102,6 @@ function deadlineBadge(hw) {
     return { cardClass: '', badgeClass: '', text: `до ${date}` };
 }
 
-function formatFileSize(bytes) {
-    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
-    return `${(bytes / 1024 / 1024).toFixed(1)} МБ`;
-}
-
-function attachmentsHtml(hw) {
-    if (!hw.attachments || hw.attachments.length === 0) return '';
-    const items = hw.attachments.map(a => {
-        const isImage = a.content_type.startsWith('image/');
-        const preview = isImage
-            ? `<img class="hw-file-thumb" src="${escapeHtml(a.url)}" alt="" loading="lazy">`
-            : '<span class="hw-file-icon">📄</span>';
-        const remove = canManageHomework
-            ? `<button type="button" class="hw-file-remove" data-action="remove-file" data-file-id="${a.id}" aria-label="Удалить файл">✕</button>`
-            : '';
-        return `
-          <div class="hw-file">
-            <button type="button" class="hw-file-open" data-action="open-file" data-url="${escapeHtml(a.url)}">
-              ${preview}
-              <span class="hw-file-name">${escapeHtml(a.filename)}</span>
-              <span class="hw-file-size">${formatFileSize(a.size)}</span>
-            </button>
-            ${remove}
-          </div>`;
-    }).join('');
-    return `<div class="hw-files">${items}</div>`;
-}
-
 function homeworkCardHtml(hw, { showSubject = true } = {}) {
     const badge = deadlineBadge(hw);
     const cardClass = hw.done ? 'done' : badge.cardClass;
@@ -141,11 +109,11 @@ function homeworkCardHtml(hw, { showSubject = true } = {}) {
     const actions = [];
     if (currentUserId()) {
         actions.push(hw.done
-            ? `<button class="btn-control btn-cancel" data-action="undone" data-hw-id="${hw.id}">↩️ Не выполнено</button>`
-            : `<button class="btn-control btn-resolve" data-action="done" data-hw-id="${hw.id}">Выполнено ✓</button>`);
+            ? `<button class="btn-control btn-cancel" data-action="undone" data-hw-id="${hw.id}">↩ Не выполнено</button>`
+            : `<button class="btn-control btn-success" data-action="done" data-hw-id="${hw.id}">Выполнено ✓</button>`);
     }
     if (canManageHomework) {
-        actions.push(`<button class="btn-control btn-danger" data-action="delete" data-hw-id="${hw.id}">🗑 Удалить у всех</button>`);
+        actions.push(`<button class="btn-control btn-danger" data-action="delete" data-hw-id="${hw.id}">Удалить у всех</button>`);
     }
 
     return `
@@ -155,7 +123,7 @@ function homeworkCardHtml(hw, { showSubject = true } = {}) {
           <span class="deadline-badge ${hw.done ? '' : badge.badgeClass}">${hw.done ? '✓ Выполнено' : escapeHtml(badge.text)}</span>
         </div>
         <p class="deadline-text">${escapeHtml(hw.text)}</p>
-        ${attachmentsHtml(hw)}
+        ${attachmentsHtml(hw.attachments, { canRemove: canManageHomework })}
         ${actions.length ? `<div class="deadline-actions">${actions.join('')}</div>` : ''}
       </div>`;
 }
@@ -168,7 +136,7 @@ function renderFilterChip() {
     }
     chip.innerHTML = `
       <button type="button" class="filter-chip" onclick="clearDeadlineFilter()" aria-label="Сбросить фильтр">
-        Предмет: ${escapeHtml(deadlineSubjectFilter)} <span class="filter-chip-x">✕</span>
+        Предмет: ${escapeHtml(deadlineSubjectFilter)} <span aria-hidden="true">✕</span>
       </button>`;
 }
 
@@ -184,7 +152,7 @@ function renderDeadlines() {
     if (active.length === 0) {
         const title = deadlineSubjectFilter ? 'По этому предмету заданий нет'
             : done.length ? 'Всё выполнено' : 'Все дедлайны закрыты';
-        const hint = canManageHomework ? 'Новое задание можно добавить кнопкой выше' : 'Задания добавляет староста группы';
+        const hint = canManageHomework ? 'Новое задание можно добавить кнопкой «+ Задание»' : 'Задания добавляет староста группы';
         html = `
           <div class="deadline-empty">
             <div class="empty-icon">🎉</div>
@@ -233,13 +201,19 @@ function refreshHomeworkViews() {
 async function handleHomeworkAction(e) {
     const btn = e.target.closest('[data-action]');
     if (!btn) return;
-    const hwId = parseInt(btn.dataset.hwId, 10);
     const action = btn.dataset.action;
+    const hwId = parseInt(btn.dataset.hwId, 10);
 
     if (action === 'done' || action === 'undone') await setHomeworkDone(hwId, action === 'done');
     else if (action === 'delete') await deleteHomework(hwId);
-    else if (action === 'open-file') openAttachment(btn.dataset.url);
-    else if (action === 'remove-file') await deleteAttachment(parseInt(btn.dataset.fileId, 10));
+    else if (action === 'remove-file') {
+        const fileId = parseInt(btn.dataset.fileId, 10);
+        if (await deleteAttachmentById(fileId)) {
+            homeworkCache.forEach(hw => { hw.attachments = (hw.attachments || []).filter(a => a.id !== fileId); });
+            refreshHomeworkViews();
+        }
+    }
+    // open-file обрабатывается в files.js
 }
 
 async function setHomeworkDone(hwId, done) {
@@ -249,7 +223,8 @@ async function setHomeworkDone(hwId, done) {
     // Сразу меняем на экране, при ошибке возвращаем
     hw.done = done;
     refreshHomeworkViews();
-    haptic('light');
+    haptic(done ? 'success' : 'light');
+    if (done) showToast('Отмечено выполненным');
 
     try {
         const res = await apiFetch(`/api/homework/${hwId}/done`, { method: done ? 'POST' : 'DELETE' });
@@ -274,6 +249,7 @@ async function deleteHomework(hwId) {
             return;
         }
         haptic('success');
+        showToast('Задание удалено');
         homeworkCache = homeworkCache.filter(hw => hw.id !== hwId);
         refreshHomeworkViews();
     } catch (err) {
@@ -281,35 +257,10 @@ async function deleteHomework(hwId) {
     }
 }
 
-function openAttachment(url) {
-    const absolute = new URL(url, window.location.href).href;
-    if (tg?.openLink) tg.openLink(absolute);
-    else window.open(absolute, '_blank', 'noopener');
-}
+// ===== Права на управление заданиями (из userInfo, см. app.js) =====
 
-async function deleteAttachment(fileId) {
-    if (!await askConfirm('Удалить файл из задания?')) return;
-    try {
-        const res = await apiFetch(`/api/attachments/${fileId}`, { method: 'DELETE' });
-        if (!res.ok) {
-            showMessage(await readError(res, 'Не удалось удалить файл'));
-            return;
-        }
-        homeworkCache.forEach(hw => {
-            hw.attachments = (hw.attachments || []).filter(a => a.id !== fileId);
-        });
-        refreshHomeworkViews();
-    } catch (err) {
-        showMessage('Сетевая ошибка');
-    }
-}
-
-// ===== Права на управление заданиями =====
-
-async function refreshHomeworkPermissions(groupInfo = null) {
-    const info = groupInfo || await fetchMyGroupInfo();
-    canManageHomework = !!(info && info.can_manage_homework && info.group_id === currentGroupId);
-
+function refreshHomeworkPermissions() {
+    canManageHomework = !!(userInfo && userInfo.can_manage_homework && userInfo.group_id === currentGroupId);
     const btn = document.getElementById('btnAddHomework');
     if (btn) btn.style.display = canManageHomework ? '' : 'none';
 }
@@ -327,67 +278,13 @@ function openCreateHomeworkModal(subjectId = null) {
         .join('');
     if (subjectId) select.value = String(subjectId);
     document.getElementById('hwText').value = '';
-    document.getElementById('hwFiles').value = '';
-    pendingFiles = [];
-    renderPendingFiles();
+    hwPicker.reset();
     setHwDeadline('');
     document.getElementById('modalCreateHomework').classList.add('active');
 }
 
 function closeCreateHomeworkModal() {
     document.getElementById('modalCreateHomework').classList.remove('active');
-}
-
-function onHomeworkFilesPicked(input) {
-    const errors = [];
-    for (const file of Array.from(input.files || [])) {
-        if (pendingFiles.length >= MAX_FILES) {
-            errors.push(`Можно прикрепить не больше ${MAX_FILES} файлов`);
-            break;
-        }
-        if (!ALLOWED_FILE_TYPES.includes(file.type) && !/\.(jpe?g|png|pdf)$/i.test(file.name)) {
-            errors.push(`${file.name}: поддерживаются только jpg, png и pdf`);
-        } else if (file.size > MAX_FILE_SIZE) {
-            errors.push(`${file.name}: файл больше 5 МБ`);
-        } else {
-            pendingFiles.push(file);
-        }
-    }
-    input.value = ''; // чтобы можно было выбрать тот же файл ещё раз
-    renderPendingFiles();
-    if (errors.length) showMessage(errors.join('\n'));
-}
-
-function removePendingFile(index) {
-    pendingFiles.splice(index, 1);
-    renderPendingFiles();
-}
-
-function renderPendingFiles() {
-    const box = document.getElementById('hwFilesList');
-    box.innerHTML = pendingFiles.map((f, i) => `
-      <div class="pending-file">
-        <span class="hw-file-name">${escapeHtml(f.name)}</span>
-        <span class="hw-file-size">${formatFileSize(f.size)}</span>
-        <button type="button" class="hw-file-remove" onclick="removePendingFile(${i})" aria-label="Убрать файл">✕</button>
-      </div>`).join('');
-    document.getElementById('hwFilesBtn').textContent =
-        pendingFiles.length ? `📎 Добавить ещё (${pendingFiles.length}/${MAX_FILES})` : '📎 Прикрепить фото или PDF';
-}
-
-async function uploadHomeworkFiles(hwId, files) {
-    const failed = [];
-    for (const file of files) {
-        const form = new FormData();
-        form.append('file', file, file.name);
-        try {
-            const res = await apiFetch(`/api/homework/${hwId}/attachments`, { method: 'POST', body: form });
-            if (!res.ok) failed.push(`${file.name}: ${await readError(res, 'ошибка загрузки')}`);
-        } catch (e) {
-            failed.push(`${file.name}: сетевая ошибка`);
-        }
-    }
-    return failed;
 }
 
 async function submitHomework(e) {
@@ -404,7 +301,7 @@ async function submitHomework(e) {
     }
 
     submitBtn.disabled = true;
-    submitBtn.textContent = 'Сохраняем...';
+    submitBtn.textContent = 'Сохраняем…';
     try {
         const res = await apiFetch('/api/homework', {
             method: 'POST',
@@ -417,9 +314,13 @@ async function submitHomework(e) {
         }
 
         const created = await res.json();
-        const failed = pendingFiles.length ? await uploadHomeworkFiles(created.id, pendingFiles) : [];
+        const failed = hwPicker.files.length
+            ? await uploadFiles(`/api/homework/${created.id}/attachments`, hwPicker.files,
+                (i, n) => { submitBtn.textContent = `Файл ${i} из ${n}…`; })
+            : [];
 
         haptic('success');
+        showToast('Задание добавлено');
         closeCreateHomeworkModal();
         await loadDeadlines();
         if (sheetSubjectName) renderSubjectSheet();
@@ -511,7 +412,7 @@ async function openSubjectHomework(subjectName) {
     if (!subjectName) return;
     sheetSubjectName = subjectName;
     document.getElementById('subjectSheetTitle').textContent = subjectName;
-    document.getElementById('subjectSheetBody').innerHTML = '<div class="status-box">Загрузка заданий...</div>';
+    document.getElementById('subjectSheetBody').innerHTML = '<div class="status-box">Загрузка заданий…</div>';
     document.getElementById('subjectSheetOverlay').classList.add('active');
     document.body.classList.add('sheet-open');
     haptic('light');

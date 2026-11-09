@@ -1,9 +1,45 @@
 // schedule.js: расписание недели, навигация по неделям и календарь.
 // Тап по паре открывает шторку с заданиями по предмету (openSubjectHomework из deadlines.js).
 
+// Номер пары по времени начала (сетка МАИ); если время нестандартное — порядковый номер в дне
+const PAIR_STARTS = ['09:00', '10:45', '13:00', '14:45', '16:30', '18:15', '20:00'];
+const DAY_NAMES = ['ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ', 'ВС'];
+const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
+                    'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+
+function pairNumber(lesson, indexInDay) {
+  const i = PAIR_STARTS.indexOf(lesson.time_start);
+  return i >= 0 ? i + 1 : indexInDay + 1;
+}
+
+function lessonTypeLabel(type) {
+  const map = { 'ЛК': 'Лекция', 'ПЗ': 'Практика', 'ЛР': 'Лабораторная', 'СР': 'Сам. работа' };
+  if (!type) return 'Пара';
+  return map[type] || type.charAt(0) + type.slice(1).toLowerCase();
+}
+
+// «9–15 ноября» или «28 окт.–3 нояб.»
+function weekRangeLabel(monday, sunday) {
+  if (monday.getMonth() === sunday.getMonth()) {
+    return `${monday.getDate()}–${sunday.getDate()} ${MONTHS_GEN[sunday.getMonth()]}`;
+  }
+  return `${formatDate(monday)}–${formatDate(sunday)}`;
+}
+
+function minutesOf(hhmm) {
+  const [h, m] = (hhmm || '0:0').split(':').map(Number);
+  return h * 60 + m;
+}
+
 function shiftWeek(offset) {
   currentMonday.setDate(currentMonday.getDate() + offset * 7);
+  haptic('light');
   renderSchedule();
+}
+
+function goToToday() {
+  currentMonday = getMonday(new Date());
+  renderSchedule(new Date());
 }
 
 // Один обработчик на контейнер: карточки пар перерисовываются при каждой смене недели
@@ -30,7 +66,7 @@ function bindLessonTaps() {
 function lessonBadgeHtml(subjectName) {
   const count = activeHomeworkCount(subjectName);
   return count > 0
-    ? `<span class="lesson-hw-badge" title="Актуальных заданий: ${count}">📝 ${count}</span>`
+    ? `<span class="lesson-hw-badge" title="Невыполненных заданий: ${count}">📝 ${count}</span>`
     : '';
 }
 
@@ -42,7 +78,32 @@ function updateLessonBadges() {
   });
 }
 
-// --- 1. Отображение расписания ---
+function lessonCardHtml(lesson, index, { isToday, nowMinutes }) {
+  let state = '';
+  if (isToday) {
+    const start = minutesOf(lesson.time_start);
+    const end = minutesOf(lesson.time_end);
+    if (nowMinutes >= start && nowMinutes < end) state = 'is-now';
+    else if (nowMinutes >= end) state = 'is-past';
+  }
+  return `
+    <div class="lesson-card is-tappable ${state}" data-subject="${escapeHtml(lesson.name)}" role="button" tabindex="0"
+         aria-label="${escapeHtml(lesson.name)}: задания по предмету">
+      <span class="lesson-num">${pairNumber(lesson, index)}</span>
+      <div class="lesson-title-row">
+        <div class="lesson-title">${escapeHtml(lesson.name)}</div>
+        <span class="lesson-badge-slot">${lessonBadgeHtml(lesson.name)}</span>
+      </div>
+      <div class="lesson-teacher">${escapeHtml(lesson.teacher_name || 'Преподаватель не указан')}</div>
+      <div class="lesson-meta">
+        <span>${escapeHtml(lesson.time_start)}–${escapeHtml(lesson.time_end)}</span>
+        <span class="lesson-room">${escapeHtml(lesson.room || '—')}</span>
+        <span>${escapeHtml(lessonTypeLabel(lesson.lesson_type))}</span>
+      </div>
+    </div>`;
+}
+
+// --- Отображение расписания ---
 async function renderSchedule(targetDate = null) {
   if (!currentGroupId) return;
   bindLessonTaps();
@@ -53,25 +114,26 @@ async function renderSchedule(targetDate = null) {
   const fromIso = toDateKey(currentMonday);
   const toIso = toDateKey(endOfWeek);
 
-  document.getElementById('weekRangeTitle').textContent =
-    `${formatDate(currentMonday)} — ${formatDate(endOfWeek)}`;
+  document.getElementById('weekRangeTitle').textContent = weekRangeLabel(currentMonday, endOfWeek);
 
   const container = document.getElementById('scheduleDaysContainer');
-  container.innerHTML = '<div class="status-box">Загрузка расписания с mai.ru...</div>';
+  container.innerHTML = '<div class="status-box">Загружаем расписание…</div>';
 
   let lessons = [];
+  let failed = false;
   try {
     const res = await apiFetch(`/api/schedule/${currentGroupId}?date_from=${fromIso}&date_to=${toIso}`);
-    if (res.ok) {
-      lessons = await res.json();
-    }
+    if (res.ok) lessons = await res.json();
+    else failed = true;
   } catch (err) {
+    failed = true;
     console.error('Ошибка загрузки пар:', err);
   }
 
-  container.innerHTML = '';
-  const dayNames = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'];
-  const todayStr = new Date().toDateString();
+  const now = new Date();
+  const todayKey = toDateKey(now);
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  let html = '';
 
   for (let i = 0; i < 7; i++) {
     const loopDate = new Date(currentMonday);
@@ -82,67 +144,45 @@ async function renderSchedule(targetDate = null) {
     // Воскресенье показываем, только если в этот день есть занятия
     if (i === 6 && dayLessons.length === 0) continue;
 
-    const isTarget = targetDate && targetDate.toDateString() === loopDate.toDateString();
-    const isToday = loopDate.toDateString() === todayStr;
+    const isToday = dateKey === todayKey;
+    const isTarget = targetDate && toDateKey(targetDate) === dateKey;
+    const body = dayLessons.length
+      ? dayLessons.map((l, idx) => lessonCardHtml(l, idx, { isToday, nowMinutes })).join('')
+      : '<div class="day-empty">Пар нет</div>';
 
-    const dayEl = document.createElement('div');
-    dayEl.className = `day-container ${isTarget || isToday ? 'highlight' : ''}`;
-    dayEl.id = `day-${dateKey}`;
-
-    let lessonsHtml = '';
-    if (dayLessons.length === 0) {
-      lessonsHtml = '<div class="day-empty">Занятий нет 🎉</div>';
-    } else {
-      lessonsHtml = dayLessons.map(lesson => `
-        <div class="lesson-card is-tappable" data-subject="${escapeHtml(lesson.name)}" role="button" tabindex="0"
-             aria-label="Задания по предмету ${escapeHtml(lesson.name)}">
-          <div class="lesson-meta">
-            <span>${escapeHtml(lesson.time_start)} - ${escapeHtml(lesson.time_end)} • ${escapeHtml(lesson.lesson_type || 'Пара')}</span>
-            <span>${escapeHtml(lesson.room || '—')}</span>
-          </div>
-          <div class="lesson-title-row">
-            <div class="lesson-title">${escapeHtml(lesson.name)}</div>
-            <span class="lesson-badge-slot">${lessonBadgeHtml(lesson.name)}</span>
-          </div>
-          <div class="lesson-teacher">👨‍🏫 ${escapeHtml(lesson.teacher_name || 'Преподаватель не указан')}</div>
+    html += `
+      <section class="day-block ${isToday ? 'is-today' : ''} ${isTarget ? 'is-target' : ''}" id="day-${dateKey}">
+        <div class="day-header">
+          <span class="day-name">${DAY_NAMES[i]}</span>
+          <span class="day-today">${isToday ? 'Сегодня' : ''}</span>
+          <span class="day-date">${formatDate(loopDate)}</span>
         </div>
-      `).join('');
-    }
-
-    dayEl.innerHTML = `
-      <div class="day-header">
-        <span class="day-name">${dayNames[i]}</span>
-        <span class="day-date">${formatDate(loopDate)}</span>
-      </div>
-      ${lessonsHtml}
-    `;
-    container.appendChild(dayEl);
+        ${body}
+      </section>`;
   }
 
   if (lessons.length === 0) {
-    const noticeEl = document.createElement('div');
-    noticeEl.className = 'status-box';
-    noticeEl.style.marginTop = '12px';
-    noticeEl.innerHTML = `
-      <p style="margin-bottom: 8px;">На эту неделю пары не найдены</p>
-      <button class="btn-secondary" onclick="forceRefreshCurrentSchedule()">🔄 Принудительно обновить с mai.ru</button>
-    `;
-    container.appendChild(noticeEl);
+    html += `
+      <div class="status-box">
+        ${failed ? 'Не удалось загрузить расписание' : 'На эту неделю пары не найдены'}
+        <div><button type="button" class="btn btn-ghost" onclick="forceRefreshCurrentSchedule()">Обновить с mai.ru</button></div>
+      </div>`;
   }
+  container.innerHTML = html;
 
-  if (targetDate) {
-    const targetKey = toDateKey(targetDate);
+  // Прокрутка к выбранному дню или к сегодняшнему
+  const scrollKey = targetDate ? toDateKey(targetDate) : null;
+  if (scrollKey) {
     setTimeout(() => {
-      const el = document.getElementById(`day-${targetKey}`);
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 120);
+      document.getElementById(`day-${scrollKey}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
   }
 }
 
 async function forceRefreshCurrentSchedule() {
   if (!currentGroupId) return;
   const container = document.getElementById('scheduleDaysContainer');
-  container.innerHTML = '<div class="status-box">Скачиваем расписание с сайта МАИ...</div>';
+  container.innerHTML = '<div class="status-box">Скачиваем расписание с сайта МАИ…</div>';
   try {
     const res = await apiFetch(`/api/schedule/sync/${currentGroupId}`, { method: 'POST' });
     if (!res.ok) showMessage(await readError(res, 'Не удалось обновить расписание'));
@@ -153,7 +193,7 @@ async function forceRefreshCurrentSchedule() {
   await renderSchedule();
 }
 
-// --- 4. Календарь ---
+// --- Календарь ---
 function openCalendar() {
   calendarDate = new Date(currentMonday);
   calendarDate.setDate(1);

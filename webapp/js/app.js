@@ -1,4 +1,4 @@
-// app.js: глобальное состояние, даты, выбор группы, вкладки, инициализация.
+// app.js: глобальное состояние, тема, даты, выбор группы, вкладки, инициализация.
 
 const tg = window.Telegram?.WebApp;
 if (tg) {
@@ -15,6 +15,16 @@ let selectedRequest = null;
 let currentMonday = getMonday(new Date());
 let calendarDate = new Date();
 
+// Ответ GET /api/user/{id}/group: роль, права, лимит загрузки (null вне Telegram)
+let userInfo = null;
+
+const ROLE_LABELS = {
+  student: 'Студент',
+  zam_starosty: 'Заместитель старосты',
+  starosta: 'Староста',
+  curator: 'Куратор',
+};
+
 // Пользователь Telegram (вне Telegram null: изменяющие запросы сервер всё равно отклонит)
 function getTgUser() {
   return tg?.initDataUnsafe?.user || null;
@@ -23,6 +33,45 @@ function getTgUser() {
 function currentUserId() {
   return getTgUser()?.id || null;
 }
+
+// ===== Тема =====
+
+function getTheme() {
+  return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+}
+
+function setTheme(theme) {
+  theme = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', theme);
+  try { localStorage.setItem('theme', theme); } catch (e) {}
+  syncThemeControls();
+  haptic('light');
+}
+
+function toggleTheme() {
+  setTheme(getTheme() === 'dark' ? 'light' : 'dark');
+}
+
+function syncThemeControls() {
+  const theme = getTheme();
+  document.querySelectorAll('[data-theme-option]').forEach(btn => {
+    const active = btn.dataset.themeOption === theme;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-checked', String(active));
+    btn.setAttribute('role', 'radio');
+  });
+  // Цвет шапки и фона Telegram под тему приложения
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  if (tg && bg && telegramVersionAtLeast('6.1')) {
+    try {
+      tg.setHeaderColor(bg);
+      tg.setBackgroundColor(bg);
+      if (telegramVersionAtLeast('7.10')) tg.setBottomBarColor(bg);
+    } catch (e) {}
+  }
+}
+
+// ===== Мелкие помощники =====
 
 // Форматирование даты в локальный YYYY-MM-DD без сдвига в UTC
 function toDateKey(date) {
@@ -60,14 +109,29 @@ function courseFromGroupName(name) {
   return match ? parseInt(match[1], 10) : null;
 }
 
-// --- 2. Логика групп ---
+let toastTimer = null;
+function showToast(text) {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+}
+
+function maxUploadBytes() {
+  return (userInfo?.max_upload_mb || 10) * 1024 * 1024;
+}
+
+// ===== Группы =====
+
 async function loadAllGroupsCatalog() {
   const badge = document.getElementById('groupCountBadge');
   try {
     const res = await apiFetch('/api/groups');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     allGroups = await res.json();
-    badge.textContent = `Доступно групп с сайта МАИ: ${allGroups.length}`;
+    badge.textContent = `Групп в каталоге: ${allGroups.length}`;
     renderGroupsList(allGroups);
   } catch (err) {
     badge.textContent = 'Ошибка загрузки групп';
@@ -115,8 +179,8 @@ function filterGroupsList(searchText) {
     container.innerHTML = `
       <div class="group-list-empty">
         <p>Группы «<b>${escapeHtml(query)}</b>» пока нет в каталоге</p>
-        <button type="button" class="btn-submit" id="btnAddGroupFromSearch">
-          ➕ Добавить «${escapeHtml(query)}» и загрузить пары
+        <button type="button" class="btn btn-primary btn-block" id="btnAddGroupFromSearch">
+          Добавить «${escapeHtml(query)}» и загрузить пары
         </button>
       </div>
     `;
@@ -147,7 +211,8 @@ async function addNewGroupFromInput(groupName) {
 }
 
 function openGroupSelectModal(canCancel = true) {
-  document.getElementById('btnCloseGroupModal').style.display = canCancel ? 'block' : 'none';
+  document.getElementById('btnCloseGroupModal').style.display = canCancel ? '' : 'none';
+  document.getElementById('btnSyncCatalog').hidden = !userInfo?.is_owner;
   document.getElementById('groupSearchInput').value = '';
   renderGroupsList(allGroups);
   document.getElementById('groupSelectModal').classList.add('active');
@@ -165,11 +230,19 @@ function rememberGroup(groupId, groupName) {
   localStorage.setItem('user_group_id', groupId);
   localStorage.setItem('user_group_name', groupName);
   document.getElementById('profGroupName').textContent = groupName;
+  document.getElementById('headerGroup').textContent = groupName;
+  document.getElementById('groupPill').textContent = groupName;
   const course = courseFromGroupName(groupName);
   if (course) document.getElementById('reqCourse').value = String(course);
 }
 
 async function selectGroupAndSave(groupId, groupName) {
+  const changed = groupId !== currentGroupId;
+  if (changed && userInfo?.can_manage_homework && !userInfo?.is_owner) {
+    const ok = await askConfirm('При смене группы права представителя в текущей группе снимутся. Продолжить?');
+    if (!ok) return;
+  }
+
   rememberGroup(groupId, groupName);
   document.getElementById('groupSelectModal').classList.remove('active');
   haptic('success');
@@ -196,15 +269,40 @@ async function selectGroupAndSave(groupId, groupName) {
   await loadGroupData();
 }
 
-// Всё, что зависит от группы: предметы, права, расписание, дедлайны
-async function loadGroupData(groupInfo = null) {
+// Всё, что зависит от группы: права, предметы, дедлайны, расписание
+async function loadGroupData() {
+  await refreshUserInfo();
   await fetchSubjectsForSelects();
-  await refreshHomeworkPermissions(groupInfo);
   await loadDeadlines();
   await renderSchedule();
 }
 
-// --- 3. Навигация между табами ---
+// ===== Пользователь и права =====
+
+// Группа и права пользователя с сервера (null вне Telegram или при ошибке)
+async function fetchMyGroupInfo() {
+  const userId = currentUserId();
+  if (!userId) return null;
+  try {
+    const res = await apiFetch(`/api/user/${userId}/group`);
+    return res.ok ? await res.json() : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Обновляет права во всём интерфейсе: кнопки ДЗ, раздел ролей, лимиты файлов
+async function refreshUserInfo(info = undefined) {
+  userInfo = info === undefined ? await fetchMyGroupInfo() : info;
+  const role = userInfo?.has_group ? userInfo.role : null;
+  const pill = document.getElementById('profRole');
+  pill.hidden = !role && !userInfo?.is_owner;
+  pill.textContent = userInfo?.is_owner ? 'Основатель' : (ROLE_LABELS[role] || '');
+  refreshHomeworkPermissions();
+  if (typeof refreshRolesSection === 'function') refreshRolesSection();
+}
+
+// --- Навигация между вкладками ---
 function switchTab(screenId, element = null) {
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
@@ -212,10 +310,11 @@ function switchTab(screenId, element = null) {
   document.getElementById('screen-' + screenId).classList.add('active');
   (element || document.querySelector(`.nav-item[data-screen="${screenId}"]`))?.classList.add('active');
   window.scrollTo({ top: 0, behavior: 'instant' });
+  haptic('light');
 
   if (screenId === 'deadlines') loadDeadlines();
-  if (screenId === 'help') loadHelpFeed();
-  if (screenId === 'profile') loadMyRequests();
+  if (screenId === 'help') { loadHelpFeed(); loadRating(); }
+  if (screenId === 'profile') { loadMyRequests(); loadProfile(); }
 }
 
 async function fetchSubjectsForSelects() {
@@ -233,25 +332,16 @@ async function fetchSubjectsForSelects() {
   }
 }
 
-// Группа и права пользователя с сервера (null вне Telegram или при ошибке)
-async function fetchMyGroupInfo() {
-  const userId = currentUserId();
-  if (!userId) return null;
-  try {
-    const res = await apiFetch(`/api/user/${userId}/group`);
-    return res.ok ? await res.json() : null;
-  } catch (e) {
-    return null;
-  }
-}
-
-// --- 8. Инициализация приложения ---
+// --- Инициализация приложения ---
 async function initApp() {
+  syncThemeControls();
+
   const user = getTgUser();
   if (user) {
-    const name = [user.first_name, user.last_name].filter(Boolean).join(' ');
-    document.getElementById('profName').textContent = name || 'Студент МАИ';
-    document.getElementById('profId').textContent = `ID: ${user.id}`;
+    const name = [user.first_name, user.last_name].filter(Boolean).join(' ') || 'Студент МАИ';
+    document.getElementById('profName').textContent = name;
+    document.getElementById('profAvatar').textContent = name.trim().charAt(0).toUpperCase() || 'М';
+    document.getElementById('profId').textContent = `ID: ${user.id} · скопировать`;
   }
 
   document.getElementById('groupsListContainer').addEventListener('click', e => {
@@ -261,18 +351,37 @@ async function initApp() {
     if (group) selectGroupAndSave(group.id, group.name);
   });
 
-  await loadAllGroupsCatalog();
-
   // Группа на сервере главнее сохранённой в браузере: её могли сменить на другом устройстве
-  const info = await fetchMyGroupInfo();
+  // или назначить вместе с ролью через бота
+  const [, info] = await Promise.all([loadAllGroupsCatalog(), fetchMyGroupInfo()]);
   if (info?.has_group) rememberGroup(info.group_id, info.group_name);
 
   if (currentGroupId && currentGroupName) {
     rememberGroup(currentGroupId, currentGroupName);
-    await loadGroupData(info);
+    await refreshUserInfo(info);
+    await fetchSubjectsForSelects();
+    await loadDeadlines();
+    await renderSchedule();
   } else {
+    await refreshUserInfo(info);
     openGroupSelectModal(false);
   }
 }
+
+// Вернулись в приложение (например, после назначения роли в боте): обновляем права
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || !currentUserId()) return;
+  const info = await fetchMyGroupInfo();
+  if (info?.has_group && info.group_id !== currentGroupId) {
+    rememberGroup(info.group_id, info.group_name);
+    await refreshUserInfo(info);
+    await fetchSubjectsForSelects();
+    await loadDeadlines();
+    await renderSchedule();
+  } else {
+    await refreshUserInfo(info);
+    if (document.getElementById('screen-deadlines').classList.contains('active')) renderDeadlines();
+  }
+});
 
 document.addEventListener('DOMContentLoaded', initApp);

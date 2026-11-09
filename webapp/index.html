@@ -1,271 +1,333 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-theme="dark">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
   <title>Дневник МАИ</title>
+  <script>
+    // Тема до первой отрисовки, чтобы не мигал светлый экран. По умолчанию тёмная.
+    (function () {
+      var theme = 'dark';
+      try { theme = localStorage.getItem('theme') === 'light' ? 'light' : 'dark'; } catch (e) {}
+      document.documentElement.setAttribute('data-theme', theme);
+    })();
+  </script>
   <script src="/webapp/js/auth-fetch.js"></script>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/webapp/css/styles.css">
 </head>
 <body>
 
-  <!-- ================= 1. ЭКРАН РАСПИСАНИЯ ================= -->
-  <section id="screen-schedule" class="screen active">
-    <div class="week-nav-bar">
-      <button class="week-btn" onclick="shiftWeek(-1)">←</button>
-      <div class="week-title-wrap" onclick="openCalendar()">
-        <div class="week-title" id="weekRangeTitle">Загрузка...</div>
-        <div class="week-subtitle">📅 Нажми для выбора дня</div>
+  <!-- ================= ШАПКА ================= -->
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">МАИ</span>
+      <div class="brand-text">
+        <div class="brand-title">Дневник МАИ</div>
+        <button type="button" class="brand-sub" id="headerGroup" onclick="openGroupSelectModal()">Выберите группу</button>
       </div>
-      <button class="week-btn" onclick="shiftWeek(1)">→</button>
     </div>
+    <button type="button" class="icon-btn" id="themeToggle" onclick="toggleTheme()" aria-label="Сменить тему">
+      <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M4.2 4.2l1.8 1.8M18 18l1.8 1.8M2 12h2.5M19.5 12H22M4.2 19.8 6 18M18 6l1.8-1.8"/></svg>
+    </button>
+  </header>
 
-    <div id="scheduleDaysContainer"></div>
-  </section>
+  <main class="app">
+    <!-- ================= 1. РАСПИСАНИЕ ================= -->
+    <section id="screen-schedule" class="screen active">
+      <div class="toolbar">
+        <button type="button" class="icon-btn" onclick="openCalendar()" aria-label="Выбрать дату">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+        </button>
+        <button type="button" class="pill pill-group" id="groupPill" onclick="openGroupSelectModal()">Группа</button>
+        <div class="week-switch">
+          <button type="button" class="week-arrow" onclick="shiftWeek(-1)" aria-label="Предыдущая неделя">‹</button>
+          <button type="button" class="pill" id="weekRangeTitle" onclick="goToToday()" title="К текущей неделе">Неделя</button>
+          <button type="button" class="week-arrow" onclick="shiftWeek(1)" aria-label="Следующая неделя">›</button>
+        </div>
+      </div>
+      <div id="scheduleDaysContainer"></div>
+    </section>
 
-    <!-- ================= 2. ЭКРАН ДЕДЛАЙНОВ ================= -->
-  <section id="screen-deadlines" class="screen">
-    <div class="deadlines-header">
-      <div class="section-title">Актуальные задания и контрольные</div>
-      <button class="btn-create-help" id="btnAddHomework" style="display: none;" onclick="openCreateHomeworkModal()">
-        <span>➕</span> Добавить задание
-      </button>
-    </div>
-    <div id="deadlineFilterChip"></div>
-    <div id="deadlinesList" class="deadline-list"></div>
-  </section>
+    <!-- ================= 2. ДЕДЛАЙНЫ ================= -->
+    <section id="screen-deadlines" class="screen">
+      <div class="screen-head">
+        <h1 class="screen-title">Дедлайны</h1>
+        <button type="button" class="btn btn-primary btn-sm" id="btnAddHomework" style="display: none;" onclick="openCreateHomeworkModal()">
+          + Задание
+        </button>
+      </div>
+      <div id="deadlineFilterChip"></div>
+      <div id="deadlinesList" class="deadline-list"></div>
+    </section>
 
-  <!-- ================= 3. ЭКРАН ПОМОЩИ ================= -->
-  <section id="screen-help" class="screen">
-    <div class="help-toolbar">
+    <!-- ================= 3. ПОМОЩЬ ================= -->
+    <section id="screen-help" class="screen">
+      <div class="screen-head">
+        <h1 class="screen-title">Взаимопомощь</h1>
+        <button type="button" class="btn btn-primary btn-sm" onclick="openCreateHelpModal()">+ Попросить</button>
+      </div>
+
+      <div id="ratingCard" class="card rating-card"></div>
+
       <div class="filter-row">
-        <select id="filterCourse" class="filter-select" onchange="loadHelpFeed()">
+        <select id="filterCourse" class="field field-sm" onchange="loadHelpFeed()" aria-label="Курс">
           <option value="">Все курсы</option>
           <option value="1">1 курс</option>
           <option value="2">2 курс</option>
           <option value="3">3 курс</option>
           <option value="4">4 курс</option>
+          <option value="5">5 курс</option>
+          <option value="6">6 курс</option>
         </select>
-        <select id="filterSubject" class="filter-select" onchange="loadHelpFeed()">
+        <select id="filterSubject" class="field field-sm" onchange="loadHelpFeed()" aria-label="Предмет">
           <option value="">Все предметы</option>
         </select>
       </div>
-      <button class="btn-create-help" onclick="openCreateHelpModal()">
-        <span>➕</span> Попросить помощь
-      </button>
-    </div>
 
-    <div id="helpRequestsFeed"></div>
-  </section>
+      <div id="helpRequestsFeed"></div>
+    </section>
 
-  <!-- ================= 4. ЭКРАН АККАУНТА (ПРОФИЛЬ) ================= -->
-  <section id="screen-profile" class="screen">
-    <div style="background: var(--card-bg); border-radius: 16px; padding: 18px; margin-bottom: 20px; border: 1px solid var(--border-color);">
-      <h2 id="profName" style="font-size: 18px; margin-bottom: 4px;">Студент МАИ</h2>
-      <p id="profId" style="color: var(--hint-color); font-size: 13px; margin-bottom: 12px;">ID: —</p>
-
-      <div class="group-info-card">
-        <div>
-          <div style="font-size: 11px; color: var(--hint-color); text-transform: uppercase;">Моя группа</div>
-          <div id="profGroupName" class="group-info-title">Не выбрана</div>
+    <!-- ================= 4. ПРОФИЛЬ ================= -->
+    <section id="screen-profile" class="screen">
+      <div class="card profile-card">
+        <div class="avatar" id="profAvatar">М</div>
+        <div class="profile-main">
+          <h2 id="profName" class="profile-name">Студент МАИ</h2>
+          <button type="button" class="profile-id" id="profId" onclick="copyMyId()">ID: —</button>
         </div>
-        <button class="btn-change-group" onclick="openGroupSelectModal()">Сменить</button>
+        <span class="role-pill" id="profRole" hidden></span>
       </div>
-    </div>
 
-    <div class="section-title">Мои запросы о помощи</div>
-    <div id="myRequestsContainer"></div>
-  </section>
+      <div class="card settings-card">
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Моя группа</div>
+            <div id="profGroupName" class="setting-value">Не выбрана</div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="openGroupSelectModal()">Сменить</button>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Помог решить вопросов</div>
+            <div id="profRating" class="setting-value">—</div>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">Тема</div>
+          <div class="segmented" role="radiogroup" aria-label="Тема">
+            <button type="button" data-theme-option="dark" onclick="setTheme('dark')">Тёмная</button>
+            <button type="button" data-theme-option="light" onclick="setTheme('light')">Светлая</button>
+          </div>
+        </div>
+      </div>
 
-  <!-- ================= МОДАЛКА: ВЫБОР ГРУППЫ СТУДЕНТА ================= -->
+      <!-- Назначение ролей: видно старосте, куратору и основателям -->
+      <div class="card" id="rolesSection" hidden>
+        <h3 class="card-title">Роли в группе</h3>
+        <p class="card-hint">Назначьте представителя по Telegram ID. Свой ID человек узнаёт командой <b>/myid</b> у бота
+          или в своём профиле здесь. После назначения у него сразу появится добавление заданий.</p>
+        <form class="role-form" onsubmit="submitRole(event)">
+          <input type="text" id="roleTgId" class="field" inputmode="numeric" pattern="[0-9]{1,15}" placeholder="Telegram ID" required>
+          <select id="roleSelect" class="field" aria-label="Роль"></select>
+          <button type="submit" class="btn btn-primary">Назначить</button>
+        </form>
+        <div id="membersList" class="members-list"></div>
+      </div>
+
+      <h3 class="section-title">Мои запросы о помощи</h3>
+      <div id="myRequestsContainer"></div>
+    </section>
+  </main>
+
+  <!-- ================= НИЖНЯЯ НАВИГАЦИЯ ================= -->
+  <nav class="bottom-nav" aria-label="Разделы">
+    <button type="button" class="nav-item active" data-screen="schedule" onclick="switchTab('schedule', this)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+      <span>Расписание</span>
+    </button>
+    <button type="button" class="nav-item" data-screen="deadlines" onclick="switchTab('deadlines', this)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+      <span>Дедлайны</span>
+    </button>
+    <button type="button" class="nav-item" data-screen="help" onclick="switchTab('help', this)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A1.5 1.5 0 0 1 4 14.5z"/></svg>
+      <span>Помощь</span>
+    </button>
+    <button type="button" class="nav-item" data-screen="profile" onclick="switchTab('profile', this)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>
+      <span>Профиль</span>
+    </button>
+  </nav>
+
+  <!-- ================= МОДАЛКА: ВЫБОР ГРУППЫ ================= -->
   <div id="groupSelectModal" class="modal-overlay">
-    <div class="calendar-modal" style="max-width: 350px;">
-      <div class="group-top-bar">
-        <h3 style="font-size: 15px;">Выберите группу</h3>
-        <button class="btn-sync-catalog" onclick="syncCatalogFromMAI()">🔄 Обновить с mai.ru</button>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="groupModalTitle">
+      <div class="modal-head">
+        <h3 id="groupModalTitle" class="modal-title">Выберите группу</h3>
+        <button type="button" class="link-btn" id="btnSyncCatalog" onclick="syncCatalogFromMAI()" hidden>Обновить с mai.ru</button>
       </div>
-      <div id="groupCountBadge" class="group-count-badge" style="margin-bottom: 8px;">Загрузка списка групп...</div>
-
-      <div class="group-search-box">
-        <input
-          type="text"
-          id="groupSearchInput"
-          class="form-input"
-          placeholder="🔍 Поиск группы (напр. М3О-119)..."
-          oninput="filterGroupsList(this.value)"
-        >
-      </div>
-
-      <div class="group-list-container" id="groupsListContainer"></div>
-
-      <button
-        id="btnCloseGroupModal"
-        type="button"
-        class="btn-secondary"
-        style="width: 100%; display: none;"
-        onclick="closeGroupSelectModal()"
-      >
+      <div id="groupCountBadge" class="modal-hint">Загрузка списка групп...</div>
+      <input type="search" id="groupSearchInput" class="field" placeholder="Поиск, например М8О-108БВ-26"
+             oninput="filterGroupsList(this.value)" autocomplete="off">
+      <div class="group-list" id="groupsListContainer"></div>
+      <button id="btnCloseGroupModal" type="button" class="btn btn-ghost btn-block" style="display: none;" onclick="closeGroupSelectModal()">
         Отмена
       </button>
     </div>
   </div>
 
-  <!-- ================= МОДАЛКА: КАЛЕНДАРЬ МЕСЯЦА ================= -->
+  <!-- ================= МОДАЛКА: КАЛЕНДАРЬ РАСПИСАНИЯ ================= -->
   <div id="calendarModal" class="modal-overlay" onclick="closeCalendar()">
-    <div class="calendar-modal" onclick="event.stopPropagation()">
+    <div class="modal" onclick="event.stopPropagation()">
       <div class="calendar-header">
-        <button class="week-btn" onclick="shiftMonth(-1)">←</button>
-        <span id="calMonthTitle">Месяц Год</span>
-        <button class="week-btn" onclick="shiftMonth(1)">→</button>
+        <button type="button" class="week-arrow" onclick="shiftMonth(-1)" aria-label="Предыдущий месяц">‹</button>
+        <span id="calMonthTitle">Месяц</span>
+        <button type="button" class="week-arrow" onclick="shiftMonth(1)" aria-label="Следующий месяц">›</button>
       </div>
       <div class="cal-grid" id="calGrid"></div>
     </div>
   </div>
 
-  <!-- ================= МОДАЛКА: «ЖЕЛАЕТЕ ПОМОЧЬ?» ================= -->
+  <!-- ================= МОДАЛКА: «ПОМОЧЬ?» ================= -->
   <div id="modalRespondHelp" class="modal-overlay" onclick="closeRespondModal()">
-    <div class="calendar-modal" onclick="event.stopPropagation()">
-      <h3 style="font-size: 16px; margin-bottom: 8px;">Желаете помочь?</h3>
-      <p id="respondModalText" style="font-size: 13px; color: var(--hint-color); margin-bottom: 16px; line-height: 1.4;"></p>
-      <div style="display: flex; gap: 10px;">
-        <button class="btn-secondary" style="flex: 1;" onclick="closeRespondModal()">Отмена</button>
-        <button class="btn-submit" style="flex: 1;" onclick="confirmHelpOffer()">Да, помочь</button>
+    <div class="modal" onclick="event.stopPropagation()">
+      <h3 class="modal-title">Помочь с вопросом?</h3>
+      <p id="respondModalText" class="modal-text"></p>
+      <p class="modal-hint">Откроется личный чат с автором, а ему придёт сообщение от бота с вашими контактами.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" onclick="closeRespondModal()">Отмена</button>
+        <button type="button" class="btn btn-primary" id="btnConfirmHelp" onclick="confirmHelpOffer()">Помочь и написать</button>
       </div>
     </div>
   </div>
 
-<!-- ================= МОДАЛКА: СОЗДАТЬ ДЗ ================= -->
+  <!-- ================= МОДАЛКА: НОВОЕ ЗАДАНИЕ ================= -->
   <div id="modalCreateHomework" class="modal-overlay" onclick="closeCreateHomeworkModal()">
-  <div class="calendar-modal" style="max-width: 360px;" onclick="event.stopPropagation()">
-    <h3 style="font-size: 16px; margin-bottom: 14px;">Новое задание</h3>
-    <form onsubmit="submitHomework(event)">
-      <div class="form-group">
-        <label class="form-label">Предмет</label>
-        <select id="hwSubject" class="form-select" required></select>
-      </div>
-      <div class="form-group">
-        <label class="form-label">Задание</label>
-        <textarea id="hwText" class="form-textarea" required></textarea>
-      </div>
-      <div class="form-group">
+    <div class="modal modal-scroll" onclick="event.stopPropagation()">
+      <h3 class="modal-title">Новое задание</h3>
+      <form onsubmit="submitHomework(event)">
+        <label class="form-label" for="hwSubject">Предмет</label>
+        <select id="hwSubject" class="field" required></select>
+
+        <label class="form-label" for="hwText">Задание</label>
+        <textarea id="hwText" class="field field-area" maxlength="2000" required placeholder="Что нужно сделать"></textarea>
+
         <label class="form-label">Срок сдачи</label>
         <input type="hidden" id="hwDeadline">
-        <button type="button" id="hwDeadlineBtn" class="form-input date-field" onclick="openHwCalendar()">
-          Выбрать дату
-        </button>
-      </div>
-      <div class="form-group">
-        <label class="form-label">Файлы (jpg, png, pdf до 5 МБ)</label>
-        <input type="file" id="hwFiles" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
-               multiple hidden onchange="onHomeworkFilesPicked(this)">
-        <button type="button" id="hwFilesBtn" class="btn-secondary btn-attach" onclick="document.getElementById('hwFiles').click()">
-          📎 Прикрепить фото или PDF
+        <button type="button" id="hwDeadlineBtn" class="field date-field" onclick="openHwCalendar()">Выбрать дату</button>
+
+        <label class="form-label">Файлы <span class="form-note" id="hwFilesNote"></span></label>
+        <input type="file" id="hwFiles" multiple hidden onchange="hwPicker.pick(this)">
+        <button type="button" id="hwFilesBtn" class="btn btn-ghost btn-block" onclick="document.getElementById('hwFiles').click()">
+          📎 Прикрепить файлы
         </button>
         <div id="hwFilesList" class="pending-files"></div>
-      </div>
-      <div style="display: flex; gap: 10px; margin-top: 16px;">
-        <button type="button" class="btn-secondary" style="flex: 1;" onclick="closeCreateHomeworkModal()">Отмена</button>
-        <button type="submit" id="hwSubmitBtn" class="btn-submit" style="flex: 1;">Сохранить</button>
-      </div>
-    </form>
-  </div>
-</div>
 
-<!-- ================= ШТОРКА: ЗАДАНИЯ ПО ПРЕДМЕТУ (тап по паре) ================= -->
-<div id="subjectSheetOverlay" class="sheet-overlay" onclick="closeSubjectSheet()">
-  <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="subjectSheetTitle" onclick="event.stopPropagation()">
-    <div class="sheet-drag-area">
-      <div class="sheet-handle"></div>
-      <div class="sheet-header">
-        <div>
-          <div class="sheet-kicker">Задания по предмету</div>
-          <h3 id="subjectSheetTitle" class="sheet-title"></h3>
-        </div>
-        <button type="button" class="sheet-close" onclick="closeSubjectSheet()" aria-label="Закрыть">✕</button>
-      </div>
-    </div>
-    <div id="subjectSheetBody" class="sheet-body"></div>
-    <div class="sheet-footer">
-      <button type="button" id="subjectSheetAdd" class="btn-secondary" style="display: none;">➕ Добавить задание</button>
-      <button type="button" class="btn-submit" onclick="openAllDeadlinesForSheet()">Все дедлайны</button>
-    </div>
-  </div>
-</div>
-
-<!-- ================= МОДАЛКА: КАЛЕНДАРЬ ДЛЯ СРОКА ДЗ ================= -->
-<div id="modalHwCalendar" class="modal-overlay" onclick="closeHwCalendar()">
-  <div class="calendar-modal" onclick="event.stopPropagation()">
-    <div class="calendar-header">
-      <button class="week-btn" onclick="shiftHwMonth(-1)">←</button>
-      <span id="hwCalMonthTitle">Месяц Год</span>
-      <button class="week-btn" onclick="shiftHwMonth(1)">→</button>
-    </div>
-    <div class="cal-grid" id="hwCalGrid"></div>
-    <button type="button" class="btn-secondary" style="width: 100%; margin-top: 14px;" onclick="clearHwDeadline()">
-      Без срока
-    </button>
-  </div>
-</div>
-
-  <!-- ================= МОДАЛКА: ПОПРОСИТЬ ПОМОЩЬ ================= -->
-  <div id="modalCreateHelp" class="modal-overlay" onclick="closeCreateHelpModal()">
-    <div class="calendar-modal" style="max-width: 360px;" onclick="event.stopPropagation()">
-      <h3 style="font-size: 16px; margin-bottom: 14px;">Попросить помощь</h3>
-      <form onsubmit="submitNewHelpRequest(event)">
-        <div class="form-group">
-          <label class="form-label">Предмет</label>
-          <select id="reqSubject" class="form-select" required></select>
-        </div>
-        <div class="form-group">
-          <label class="form-label">Курс</label>
-          <select id="reqCourse" class="form-select" required>
-            <option value="1">1 курс</option>
-            <option value="2">2 курс</option>
-            <option value="3">3 курс</option>
-            <option value="4">4 курс</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label class="form-label">Тема / Задача</label>
-          <input type="text" id="reqTopic" class="form-input" placeholder="Например: Матричные уравнения №4" required>
-        </div>
-        <div class="form-group">
-          <label class="form-label">В чём именно сложность?</label>
-          <textarea id="reqDesc" class="form-textarea" placeholder="Опиши свой вопрос..." required></textarea>
-        </div>
-        <div style="display: flex; gap: 10px; margin-top: 16px;">
-          <button type="button" class="btn-secondary" style="flex: 1;" onclick="closeCreateHelpModal()">Отмена</button>
-          <button type="submit" class="btn-submit" style="flex: 1;">Опубликовать</button>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" onclick="closeCreateHomeworkModal()">Отмена</button>
+          <button type="submit" id="hwSubmitBtn" class="btn btn-primary">Сохранить</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- ================= НИЖНИЙ НАВИГАЦИОННЫЙ БАР ================= -->
-  <nav class="bottom-nav">
-    <div class="nav-item active" data-screen="schedule" onclick="switchTab('schedule', this)">
-      <div class="nav-icon">📅</div>
-      <span>Расписание</span>
+  <!-- ================= ШТОРКА: ЗАДАНИЯ ПО ПРЕДМЕТУ ================= -->
+  <div id="subjectSheetOverlay" class="sheet-overlay" onclick="closeSubjectSheet()">
+    <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="subjectSheetTitle" onclick="event.stopPropagation()">
+      <div class="sheet-drag-area">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <div>
+            <div class="sheet-kicker">Задания по предмету</div>
+            <h3 id="subjectSheetTitle" class="sheet-title"></h3>
+          </div>
+          <button type="button" class="icon-btn icon-btn-sm" onclick="closeSubjectSheet()" aria-label="Закрыть">✕</button>
+        </div>
+      </div>
+      <div id="subjectSheetBody" class="sheet-body"></div>
+      <div class="sheet-footer">
+        <button type="button" id="subjectSheetAdd" class="btn btn-ghost" style="display: none;">+ Задание</button>
+        <button type="button" class="btn btn-primary" onclick="openAllDeadlinesForSheet()">Все дедлайны</button>
+      </div>
     </div>
-    <div class="nav-item" data-screen="deadlines" onclick="switchTab('deadlines', this)">
-      <div class="nav-icon">⏳</div>
-      <span>Дедлайны</span>
+  </div>
+
+  <!-- ================= МОДАЛКА: КАЛЕНДАРЬ СРОКА ================= -->
+  <div id="modalHwCalendar" class="modal-overlay" onclick="closeHwCalendar()">
+    <div class="modal" onclick="event.stopPropagation()">
+      <div class="calendar-header">
+        <button type="button" class="week-arrow" onclick="shiftHwMonth(-1)" aria-label="Предыдущий месяц">‹</button>
+        <span id="hwCalMonthTitle">Месяц</span>
+        <button type="button" class="week-arrow" onclick="shiftHwMonth(1)" aria-label="Следующий месяц">›</button>
+      </div>
+      <div class="cal-grid" id="hwCalGrid"></div>
+      <button type="button" class="btn btn-ghost btn-block" style="margin-top: 14px;" onclick="clearHwDeadline()">Без срока</button>
     </div>
-    <div class="nav-item" data-screen="help" onclick="switchTab('help', this)">
-      <div class="nav-icon">💬</div>
-      <span>Помощь</span>
+  </div>
+
+  <!-- ================= МОДАЛКА: ПОПРОСИТЬ ПОМОЩЬ ================= -->
+  <div id="modalCreateHelp" class="modal-overlay" onclick="closeCreateHelpModal()">
+    <div class="modal modal-scroll" onclick="event.stopPropagation()">
+      <h3 class="modal-title">Попросить помощь</h3>
+      <form onsubmit="submitNewHelpRequest(event)">
+        <label class="form-label" for="reqSubject">Предмет</label>
+        <select id="reqSubject" class="field" required></select>
+
+        <label class="form-label" for="reqCourse">Курс</label>
+        <select id="reqCourse" class="field" required>
+          <option value="1">1 курс</option>
+          <option value="2">2 курс</option>
+          <option value="3">3 курс</option>
+          <option value="4">4 курс</option>
+          <option value="5">5 курс</option>
+          <option value="6">6 курс</option>
+        </select>
+
+        <label class="form-label" for="reqTopic">Тема / задача</label>
+        <input type="text" id="reqTopic" class="field" maxlength="200" placeholder="Например: матричные уравнения №4" required>
+
+        <label class="form-label" for="reqDesc">В чём именно сложность?</label>
+        <textarea id="reqDesc" class="field field-area" maxlength="3000" placeholder="Опиши свой вопрос" required></textarea>
+
+        <label class="form-label">Фото задачи или файлы <span class="form-note" id="reqFilesNote"></span></label>
+        <input type="file" id="reqFiles" multiple hidden onchange="reqPicker.pick(this)">
+        <button type="button" id="reqFilesBtn" class="btn btn-ghost btn-block" onclick="document.getElementById('reqFiles').click()">
+          📎 Прикрепить файлы
+        </button>
+        <div id="reqFilesList" class="pending-files"></div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" onclick="closeCreateHelpModal()">Отмена</button>
+          <button type="submit" id="reqSubmitBtn" class="btn btn-primary">Опубликовать</button>
+        </div>
+      </form>
     </div>
-    <div class="nav-item" data-screen="profile" onclick="switchTab('profile', this)">
-      <div class="nav-icon">👤</div>
-      <span>Профиль</span>
+  </div>
+
+  <!-- ================= МОДАЛКА: ВЕСЬ РЕЙТИНГ ================= -->
+  <div id="modalRating" class="modal-overlay" onclick="closeRatingModal()">
+    <div class="modal modal-scroll" onclick="event.stopPropagation()">
+      <h3 class="modal-title">Рейтинг помощников</h3>
+      <p class="modal-hint">Балл начисляется, когда автор заявки отмечает «Вопрос решён».</p>
+      <div id="ratingFull"></div>
+      <button type="button" class="btn btn-ghost btn-block" onclick="closeRatingModal()">Закрыть</button>
     </div>
-  </nav>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="/webapp/js/api.js"></script>
   <script src="/webapp/js/app.js"></script>
+  <script src="/webapp/js/files.js"></script>
   <script src="/webapp/js/schedule.js"></script>
   <script src="/webapp/js/deadlines.js"></script>
   <script src="/webapp/js/help.js"></script>
+  <script src="/webapp/js/profile.js"></script>
 </body>
 </html>

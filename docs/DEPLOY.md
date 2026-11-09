@@ -47,7 +47,9 @@ git pull
 docker compose up -d --build
 ```
 
-Новые таблицы (`homework_done`, `homework_attachments`) создаются автоматически при старте.
+Новые таблицы (`homework_done`, `attachments`) и колонки создаются автоматически при старте.
+
+Файлы до 100 МБ: если перед приложением стоит nginx, поставь `client_max_body_size 110m;`. Бесплатный туннель Cloudflare пропускает запросы до 100 МБ.
 
 ## 5. Резервная копия
 

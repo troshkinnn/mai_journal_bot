@@ -24,20 +24,23 @@ async function loadHelpFeed() {
             return;
         }
 
-        container.innerHTML = feedCache.map(req => `
-          <div class="request-card" onclick="openRespondModal(${req.id})">
-            <div class="request-badges">
-              <span class="badge-course">${escapeHtml(req.course)} курс</span>
-              <span class="badge-subj">${escapeHtml(req.subject_name)}</span>
-            </div>
-            <div class="request-topic">${escapeHtml(req.topic)}</div>
-            <div class="request-desc">${escapeHtml(req.description)}</div>
-            <div class="request-footer">
-              <span>Автор: ${escapeHtml(req.author_name)}</span>
-              <span class="help-action-hint">Помочь →</span>
-            </div>
-          </div>
-        `).join('');
+        const myId = currentUserId();
+        container.innerHTML = feedCache.map(req => {
+            const isMine = myId && req.author_id === myId;
+            return `
+              <div class="request-card ${isMine ? 'is-mine' : ''}" ${isMine ? '' : `onclick="openRespondModal(${req.id})"`}>
+                <div class="request-badges">
+                  <span class="badge-course">${escapeHtml(req.course)} курс</span>
+                  <span class="badge-subj">${escapeHtml(req.subject_name)}</span>
+                </div>
+                <div class="request-topic">${escapeHtml(req.topic)}</div>
+                <div class="request-desc">${escapeHtml(req.description)}</div>
+                <div class="request-footer">
+                  <span>Автор: ${escapeHtml(req.author_name)}</span>
+                  <span class="help-action-hint">${isMine ? 'Ваш запрос' : 'Помочь →'}</span>
+                </div>
+              </div>`;
+        }).join('');
     } catch (err) {
         console.error('Ошибка ленты помощи:', err);
         container.innerHTML = '<div class="status-box">Не удалось загрузить ленту</div>';
@@ -52,9 +55,9 @@ function openRespondModal(requestId) {
 
     selectedRequest = req;
     document.getElementById('respondModalText').innerHTML =
-        `Вы готовы помочь <b>${escapeHtml(req.author_name)}</b> по предмету <b>${escapeHtml(req.subject_name)}</b> с темой: <i>"${escapeHtml(req.topic)}"</i>?`;
+        `Вы готовы помочь <b>${escapeHtml(req.author_name)}</b> по предмету <b>${escapeHtml(req.subject_name)}</b> с темой: <i>«${escapeHtml(req.topic)}»</i>?`;
     document.getElementById('modalRespondHelp').classList.add('active');
-    if (tg?.HapticFeedback) tg.HapticFeedback.impactOccurred('medium');
+    haptic('medium');
 }
 
 function closeRespondModal() {
@@ -65,23 +68,45 @@ function closeRespondModal() {
 async function confirmHelpOffer() {
     if (!selectedRequest) return;
     const req = selectedRequest;
+    const user = getTgUser();
 
-    const msg = `Привет! Готов помочь по "${req.topic}" (${req.subject_name})`;
+    let data;
     try {
-        await navigator.clipboard.writeText(msg);
-    } catch (e) {}
-
-    try {
-        await apiFetch(`/api/help-requests/${req.id}/take`, { method: 'POST' });
-    } catch (e) {}
+        // Личность помощника сервер берёт из подписи initData, имя и username нужны для уведомления автору
+        const res = await apiFetch(`/api/help-requests/${req.id}/take`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                helper_name: user ? [user.first_name, user.last_name].filter(Boolean).join(' ') : null,
+                helper_username: user?.username || null
+            })
+        });
+        if (!res.ok) {
+            showMessage(await readError(res, 'Не удалось отправить отклик. Попробуйте ещё раз.'));
+            closeRespondModal();
+            loadHelpFeed();
+            return;
+        }
+        data = await res.json();
+    } catch (e) {
+        showMessage('Сетевая ошибка, отклик не отправлен');
+        return;
+    }
 
     closeRespondModal();
-    if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    haptic('success');
 
-    if (req.author_username) {
-        tg ? tg.openTelegramLink(`https://t.me/${req.author_username}`) : window.open(`https://t.me/${req.author_username}`);
+    // Текст для первого сообщения автору, вставляется из буфера
+    try {
+        await navigator.clipboard.writeText(`Привет! Готов помочь по «${req.topic}» (${req.subject_name})`);
+    } catch (e) {}
+
+    const username = (data.author_username || req.author_username || '').replace(/^@/, '');
+    if (/^[A-Za-z0-9_]{1,32}$/.test(username)) {
+        const link = `https://t.me/${username}`;
+        tg?.openTelegramLink ? tg.openTelegramLink(link) : window.open(link, '_blank', 'noopener');
     } else {
-        tg ? tg.openTelegramLink(`tg://user?id=${req.author_id}`) : window.open(`tg://user?id=${req.author_id}`);
+        showMessage('Автор получил уведомление в боте с вашими контактами и напишет вам сам.');
     }
 
     loadHelpFeed();
@@ -90,6 +115,10 @@ async function confirmHelpOffer() {
 // --- Создание заявки ---
 
 function openCreateHelpModal() {
+    if (cachedSubjects.length === 0) {
+        showMessage('Список предметов пуст. Сначала выберите группу и загрузите расписание.');
+        return;
+    }
     document.getElementById('modalCreateHelp').classList.add('active');
 }
 
@@ -99,16 +128,24 @@ function closeCreateHelpModal() {
 
 async function submitNewHelpRequest(e) {
     e.preventDefault();
-    const user = tg?.initDataUnsafe?.user;
+    const user = getTgUser();
+    const subjectId = parseInt(document.getElementById('reqSubject').value, 10);
+    const topic = document.getElementById('reqTopic').value.trim();
+    const description = document.getElementById('reqDesc').value.trim();
 
+    if (!subjectId || !topic || !description) {
+        showMessage('Выберите предмет и заполните тему и описание');
+        return;
+    }
+
+    // author_id не передаём: сервер берёт его из подписи initData
     const payload = {
-        author_id: user?.id || 1235060630,
         author_username: user?.username || null,
-        author_name: user?.first_name || "Студент",
-        course: parseInt(document.getElementById('reqCourse').value),
-        subject_id: parseInt(document.getElementById('reqSubject').value),
-        topic: document.getElementById('reqTopic').value,
-        description: document.getElementById('reqDesc').value
+        author_name: user ? [user.first_name, user.last_name].filter(Boolean).join(' ') : null,
+        course: parseInt(document.getElementById('reqCourse').value, 10),
+        subject_id: subjectId,
+        topic,
+        description
     };
 
     try {
@@ -119,27 +156,49 @@ async function submitNewHelpRequest(e) {
         });
 
         if (res.ok) {
-            if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+            haptic('success');
             closeCreateHelpModal();
             document.getElementById('reqTopic').value = '';
             document.getElementById('reqDesc').value = '';
             loadHelpFeed();
         } else {
-            alert(res.status === 401 ? 'Откройте приложение из Telegram' : 'Не удалось опубликовать запрос');
+            showMessage(await readError(res, 'Не удалось опубликовать запрос'));
         }
     } catch (err) {
-        alert('Ошибка публикации запроса');
+        showMessage('Ошибка публикации запроса');
     }
 }
 
 // --- Профиль: мои заявки ---
 
+const REQUEST_STATUS_VIEW = {
+    open: { label: '🔍 В поиске', cls: 'status-open' },
+    in_progress: { label: '⏳ В процессе', cls: 'status-in_progress' },
+    closed: { label: '✔️ Решён', cls: 'status-closed' },
+    cancelled: { label: '❌ Отменена', cls: 'status-closed' },
+    removed: { label: '🚫 Скрыта модератором', cls: 'status-closed' },
+};
+
+function requestControlsHtml(req) {
+    const resolve = `<button class="btn-control btn-resolve" onclick="changeRequestStatus(${req.id}, 'closed')">✅ Вопрос решён</button>`;
+    const cancel = `<button class="btn-control btn-cancel" onclick="changeRequestStatus(${req.id}, 'cancelled')">Отменить</button>`;
+    const reopen = `<button class="btn-control btn-reopen" onclick="changeRequestStatus(${req.id}, 'open')">↩️ Вернуть в поиск</button>`;
+
+    // Переходы как на сервере: open -> closed/cancelled, in_progress -> open/closed/cancelled
+    if (req.status === 'open') return `<div class="my-request-controls">${resolve}${cancel}</div>`;
+    if (req.status === 'in_progress') return `<div class="my-request-controls">${reopen}${resolve}${cancel}</div>`;
+    return '';
+}
+
 async function loadMyRequests() {
     const container = document.getElementById('myRequestsContainer');
-    const userId = tg?.initDataUnsafe?.user?.id || 1235060630;
+    if (!currentUserId()) {
+        container.innerHTML = '<div class="status-box">Откройте приложение из Telegram, чтобы увидеть свои запросы</div>';
+        return;
+    }
 
     try {
-        const res = await apiFetch(`/api/help-requests/my?user_id=${userId}`);
+        const res = await apiFetch('/api/help-requests/my');
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const requests = await res.json();
 
@@ -149,45 +208,16 @@ async function loadMyRequests() {
         }
 
         container.innerHTML = requests.map(req => {
-            let statusLabel = '';
-            let statusClass = '';
-            let controlsHtml = '';
-
-            if (req.status === 'open') {
-                statusLabel = '🔍 В поиске';
-                statusClass = 'status-open';
-                controlsHtml = `
-                  <div class="my-request-controls">
-                    <button class="btn-control btn-cancel" onclick="changeRequestStatus(${req.id}, 'closed')">Отменить запрос</button>
-                  </div>`;
-            } else if (req.status === 'in_progress') {
-                statusLabel = '⏳ В процессе';
-                statusClass = 'status-in_progress';
-                controlsHtml = `
-                  <div class="my-request-controls">
-                    <button class="btn-control btn-reopen" onclick="changeRequestStatus(${req.id}, 'open')">↩️ Вернуть в поиск</button>
-                    <button class="btn-control btn-resolve" onclick="changeRequestStatus(${req.id}, 'closed')">✅ Вопрос решён</button>
-                  </div>`;
-            } else if (req.status === 'closed') {
-                statusLabel = '✔️ Закрыт';
-                statusClass = 'status-closed';
-            } else if (req.status === 'cancelled') {
-                statusLabel = '❌ Отменена';
-                statusClass = 'status-closed';
-            } else if (req.status === 'removed') {
-                statusLabel = '🚫 Скрыта модератором';
-                statusClass = 'status-closed';
-            }
-
+            const view = REQUEST_STATUS_VIEW[req.status] || { label: req.status, cls: 'status-closed' };
             return `
-              <div class="request-card" style="cursor: default;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+              <div class="request-card is-static">
+                <div class="my-request-head">
                   <span class="badge-subj">${escapeHtml(req.subject_name)}</span>
-                  <span class="status-pill ${statusClass}">${statusLabel}</span>
+                  <span class="status-pill ${view.cls}">${escapeHtml(view.label)}</span>
                 </div>
                 <div class="request-topic">${escapeHtml(req.topic)}</div>
-                <div class="request-desc" style="-webkit-line-clamp: unset;">${escapeHtml(req.description)}</div>
-                ${controlsHtml}
+                <div class="request-desc request-desc-full">${escapeHtml(req.description)}</div>
+                ${requestControlsHtml(req)}
               </div>`;
         }).join('');
     } catch (err) {
@@ -197,20 +227,21 @@ async function loadMyRequests() {
 }
 
 async function changeRequestStatus(requestId, newStatus) {
-    const userId = tg?.initDataUnsafe?.user?.id || 1235060630;
+    if (newStatus === 'cancelled' && !await askConfirm('Отменить запрос? Вернуть его будет нельзя.')) return;
+
     try {
         const res = await apiFetch(`/api/help-requests/${requestId}/status`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ user_id: userId, status: newStatus })
+            body: JSON.stringify({ status: newStatus })
         });
         if (res.ok) {
-            if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-            loadMyRequests();
+            haptic('success');
         } else {
-            alert('Не удалось изменить статус');
+            showMessage(await readError(res, 'Не удалось изменить статус'));
         }
     } catch (e) {
-        alert('Сетевая ошибка');
+        showMessage('Сетевая ошибка');
     }
+    loadMyRequests();
 }

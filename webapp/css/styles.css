@@ -730,3 +730,301 @@ body {
   max-width: 100%;
   white-space: normal;
 }
+
+/* ===== Общие мелочи после разбиения на модули ===== */
+.group-list-empty {
+  text-align: center;
+  color: var(--hint-color);
+  padding: 14px 6px;
+  font-size: 13px;
+}
+.group-list-empty p { margin-bottom: 12px; }
+.group-list-empty .btn-submit { padding: 10px; font-size: 13px; }
+.day-empty {
+  font-size: 13px;
+  color: var(--hint-color);
+  padding: 4px 0;
+}
+.request-card.is-static,
+.request-card.is-mine { cursor: default; }
+.request-card.is-static:active,
+.request-card.is-mine:active { transform: none; border-color: var(--border-color); }
+.request-card.is-mine .help-action-hint { color: var(--hint-color); }
+.my-request-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.request-desc-full {
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  display: block;
+}
+button:disabled { opacity: 0.6; cursor: default; }
+
+/* ===== Пара в расписании: тап открывает задания ===== */
+.lesson-card.is-tappable {
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+.lesson-card.is-tappable:active {
+  transform: scale(0.985);
+  background: rgba(46, 160, 99, 0.12);
+}
+.lesson-card.is-tappable:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 2px;
+}
+.lesson-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.lesson-title-row .lesson-title { min-width: 0; }
+.lesson-hw-badge {
+  flex-shrink: 0;
+  background: var(--badge-bg);
+  color: var(--accent-color);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+/* ===== Дедлайны: отметки, удаление, фильтр ===== */
+.deadline-card.done {
+  border-left-color: var(--hint-color);
+  opacity: 0.6;
+}
+.deadline-card.done .deadline-text { text-decoration: line-through; }
+.deadline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.deadline-actions .btn-control {
+  padding: 10px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+.btn-danger {
+  background: rgba(229, 77, 66, 0.12);
+  color: var(--danger-color);
+  border: 1px solid rgba(229, 77, 66, 0.3);
+}
+.done-toggle {
+  background: transparent;
+  border: none;
+  color: var(--hint-color);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  padding: 6px 2px;
+  cursor: pointer;
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  background: var(--badge-bg);
+  color: var(--accent-color);
+  border: 1px solid var(--accent-color);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 12px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.filter-chip-x { opacity: 0.8; }
+
+/* ===== Файлы к заданиям ===== */
+.hw-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.hw-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hw-file-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 6px 10px 6px 6px;
+  color: var(--text-color);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.hw-file-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.06);
+}
+.hw-file-icon {
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  flex-shrink: 0;
+}
+.hw-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hw-file-size {
+  flex-shrink: 0;
+  color: var(--hint-color);
+  font-size: 11px;
+}
+.hw-file-remove {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: none;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--hint-color);
+  cursor: pointer;
+}
+.btn-attach { width: 100%; }
+.pending-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.pending-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 8px;
+  padding: 4px 4px 4px 10px;
+}
+#modalCreateHomework .calendar-modal {
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+}
+
+/* ===== Нижняя шторка «Задания по предмету» ===== */
+.sheet-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  z-index: 150; /* выше навигации, ниже модалок: «Добавить задание» открывается поверх */
+  align-items: flex-end;
+  justify-content: center;
+}
+.sheet-overlay.active { display: flex; animation: fadeIn 0.15s ease-out; }
+.bottom-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-color);
+  border: 1px solid var(--border-color);
+  border-bottom: none;
+  border-radius: 20px 20px 0 0;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  transition: transform 0.2s ease;
+  animation: sheetUp 0.22s ease-out;
+}
+@keyframes sheetUp {
+  from { transform: translateY(40px); opacity: 0.6; }
+  to { transform: translateY(0); opacity: 1; }
+}
+.sheet-drag-area {
+  padding: 8px 16px 10px;
+  touch-action: none;
+}
+.sheet-handle {
+  width: 40px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--hint-color);
+  opacity: 0.5;
+  margin: 0 auto 10px;
+}
+.sheet-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.sheet-kicker {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--hint-color);
+  margin-bottom: 2px;
+}
+.sheet-title {
+  font-size: 17px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.sheet-close {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-color);
+  font-size: 14px;
+  cursor: pointer;
+}
+.sheet-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overscroll-behavior: contain;
+}
+.sheet-subtitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hint-color);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-top: 6px;
+}
+.sheet-footer {
+  display: flex;
+  gap: 10px;
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--border-color);
+}
+.sheet-footer > button { flex: 1; }
+body.sheet-open { overflow: hidden; }

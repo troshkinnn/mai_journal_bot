@@ -856,3 +856,92 @@ html[data-theme="dark"] .segmented button.active { background: var(--accent); co
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ===== Учёба: переключатель «Задания / Методички» ===== */
+.segmented-wide { display: flex; width: 100%; margin-bottom: 14px; }
+.segmented-wide button { flex: 1; padding: 9px 12px; }
+#studyMaterials > .field { margin-bottom: 12px; }
+.material-title { font-size: 16px; font-weight: 600; margin-bottom: 6px; overflow-wrap: anywhere; }
+.material-card::before { background: var(--accent); }
+
+/* ===== Сессия ===== */
+.session-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, var(--today-soft), var(--accent-soft));
+  border: 1px solid var(--today);
+  text-align: left;
+}
+.session-icon { font-size: 26px; flex-shrink: 0; }
+.session-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.session-title { font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
+.session-sub { font-size: 13px; color: var(--text-2); }
+.session-arrow { font-size: 24px; color: var(--today); }
+.lesson-card.is-session { border-color: var(--today); background: linear-gradient(135deg, var(--today-soft), var(--surface) 60%); }
+.lesson-card.is-session .lesson-num { border-color: var(--today); color: var(--today); }
+.lesson-card.is-session .lesson-type { color: var(--today); font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px; }
+.lesson-card.is-consult { border-style: dashed; background: var(--surface); }
+
+/* ===== Мои запросы: кнопка «убрать» ===== */
+.my-request-tools { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+.icon-btn-xs { width: 28px; height: 28px; font-size: 12px; color: var(--muted); }
+.icon-btn-xs:hover { color: var(--danger); }
+
+/* ===== Профиль: продуктивность ===== */
+.stats-head { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+.stats-ring {
+  --p: 0;
+  --ring: var(--accent);
+  flex-shrink: 0;
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: conic-gradient(var(--ring) calc(var(--p) * 1%), var(--surface-2) 0);
+}
+.stats-ring span {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: var(--surface);
+  font-weight: 700;
+  font-size: 17px;
+}
+.stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  min-width: 0;
+}
+.stat b { font-size: 19px; line-height: 1.2; }
+.stat b.ok { color: var(--success); }
+.stat b.bad { color: var(--danger); }
+.stat span { font-size: 12px; color: var(--muted); line-height: 1.25; }
+.stats-exam {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--today-soft);
+  text-align: left;
+  font-size: 14px;
+}
+.stats-exam small { color: var(--text-2); }
+@media (max-width: 380px) {
+  .stats-grid { grid-template-columns: repeat(2, 1fr); }
+}

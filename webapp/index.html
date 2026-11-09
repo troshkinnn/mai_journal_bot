@@ -52,19 +52,35 @@
           <button type="button" class="week-arrow" onclick="shiftWeek(1)" aria-label="Следующая неделя">›</button>
         </div>
       </div>
+      <div id="sessionBanner"></div>
       <div id="scheduleDaysContainer"></div>
     </section>
 
     <!-- ================= 2. ДЕДЛАЙНЫ ================= -->
     <section id="screen-deadlines" class="screen">
       <div class="screen-head">
-        <h1 class="screen-title">Дедлайны</h1>
+        <h1 class="screen-title">Учёба</h1>
         <button type="button" class="btn btn-primary btn-sm" id="btnAddHomework" style="display: none;" onclick="openCreateHomeworkModal()">
           + Задание
         </button>
+        <button type="button" class="btn btn-primary btn-sm" id="btnAddMaterial" style="display: none;" onclick="openCreateMaterialModal()">
+          + Материал
+        </button>
       </div>
-      <div id="deadlineFilterChip"></div>
-      <div id="deadlinesList" class="deadline-list"></div>
+      <div class="segmented segmented-wide" role="tablist" aria-label="Раздел">
+        <button type="button" role="tab" data-study-tab="homework" class="active" onclick="switchStudyTab('homework')">Задания</button>
+        <button type="button" role="tab" data-study-tab="materials" onclick="switchStudyTab('materials')">Методички</button>
+      </div>
+      <div id="studyHomework">
+        <div id="deadlineFilterChip"></div>
+        <div id="deadlinesList" class="deadline-list"></div>
+      </div>
+      <div id="studyMaterials" hidden>
+        <select id="materialsSubject" class="field field-sm" onchange="renderMaterials()" aria-label="Предмет">
+          <option value="">Все предметы</option>
+        </select>
+        <div id="materialsList" class="deadline-list"></div>
+      </div>
     </section>
 
     <!-- ================= 3. ПОМОЩЬ ================= -->
@@ -105,6 +121,8 @@
         <span class="role-pill" id="profRole" hidden></span>
       </div>
 
+      <div class="card stats-card" id="statsCard" hidden></div>
+
       <div class="card settings-card">
         <div class="setting-row">
           <div>
@@ -112,12 +130,6 @@
             <div id="profGroupName" class="setting-value">Не выбрана</div>
           </div>
           <button type="button" class="btn btn-ghost btn-sm" onclick="openGroupSelectModal()">Сменить</button>
-        </div>
-        <div class="setting-row">
-          <div>
-            <div class="setting-label">Помог решить вопросов</div>
-            <div id="profRating" class="setting-value">—</div>
-          </div>
         </div>
         <div class="setting-row">
           <div class="setting-label">Тема</div>
@@ -153,8 +165,8 @@
       <span>Расписание</span>
     </button>
     <button type="button" class="nav-item" data-screen="deadlines" onclick="switchTab('deadlines', this)">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
-      <span>Дедлайны</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5zM13 4h5.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H13z"/><path d="M7 8h1.5M7 11h1.5M16 8h1M16 11h1"/></svg>
+      <span>Учёба</span>
     </button>
     <button type="button" class="nav-item" data-screen="help" onclick="switchTab('help', this)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A1.5 1.5 0 0 1 4 14.5z"/></svg>
@@ -311,6 +323,35 @@
     </div>
   </div>
 
+  <!-- ================= МОДАЛКА: НОВЫЙ МАТЕРИАЛ ================= -->
+  <div id="modalCreateMaterial" class="modal-overlay" onclick="closeCreateMaterialModal()">
+    <div class="modal modal-scroll" onclick="event.stopPropagation()">
+      <h3 class="modal-title">Новый материал</h3>
+      <form onsubmit="submitMaterial(event)">
+        <label class="form-label" for="matSubject">Предмет</label>
+        <select id="matSubject" class="field" required></select>
+
+        <label class="form-label" for="matTitle">Название</label>
+        <input type="text" id="matTitle" class="field" maxlength="200" placeholder="Например: Методичка к лабораторным" required>
+
+        <label class="form-label" for="matDesc">Описание <span class="form-note">необязательно</span></label>
+        <textarea id="matDesc" class="field field-area" maxlength="2000" placeholder="Что внутри, для каких занятий"></textarea>
+
+        <label class="form-label">Файлы <span class="form-note" id="matFilesNote"></span></label>
+        <input type="file" id="matFiles" multiple hidden onchange="matPicker.pick(this)">
+        <button type="button" id="matFilesBtn" class="btn btn-ghost btn-block" onclick="document.getElementById('matFiles').click()">
+          📎 Прикрепить файлы
+        </button>
+        <div id="matFilesList" class="pending-files"></div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" onclick="closeCreateMaterialModal()">Отмена</button>
+          <button type="submit" id="matSubmitBtn" class="btn btn-primary">Сохранить</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- ================= МОДАЛКА: ВЕСЬ РЕЙТИНГ ================= -->
   <div id="modalRating" class="modal-overlay" onclick="closeRatingModal()">
     <div class="modal modal-scroll" onclick="event.stopPropagation()">
@@ -329,6 +370,7 @@
   <script src="/webapp/js/schedule.js?v=dev"></script>
   <script src="/webapp/js/deadlines.js?v=dev"></script>
   <script src="/webapp/js/help.js?v=dev"></script>
+  <script src="/webapp/js/materials.js?v=dev"></script>
   <script src="/webapp/js/profile.js?v=dev"></script>
 </body>
 </html>

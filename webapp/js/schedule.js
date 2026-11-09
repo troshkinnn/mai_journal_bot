@@ -12,8 +12,17 @@ function pairNumber(lesson, indexInDay) {
   return i >= 0 ? i + 1 : indexInDay + 1;
 }
 
+const SESSION_TYPES = ['ЭКЗАМЕН', 'ЗАЧЕТ', 'ДИФ. ЗАЧЕТ', 'КОНСУЛЬТАЦИЯ'];
+
+function isSessionLesson(lesson) {
+  return SESSION_TYPES.includes((lesson.lesson_type || '').toUpperCase());
+}
+
 function lessonTypeLabel(type) {
-  const map = { 'ЛК': 'Лекция', 'ПЗ': 'Практика', 'ЛР': 'Лабораторная', 'СР': 'Сам. работа' };
+  const map = {
+    'ЛК': 'Лекция', 'ПЗ': 'Практика', 'ЛР': 'Лабораторная', 'СР': 'Сам. работа',
+    'ЭКЗАМЕН': 'Экзамен', 'ЗАЧЕТ': 'Зачёт', 'ДИФ. ЗАЧЕТ': 'Диф. зачёт', 'КОНСУЛЬТАЦИЯ': 'Консультация',
+  };
   if (!type) return 'Пара';
   return map[type] || type.charAt(0) + type.slice(1).toLowerCase();
 }
@@ -86,8 +95,9 @@ function lessonCardHtml(lesson, index, { isToday, nowMinutes }) {
     if (nowMinutes >= start && nowMinutes < end) state = 'is-now';
     else if (nowMinutes >= end) state = 'is-past';
   }
+  const session = isSessionLesson(lesson) ? `is-session ${lesson.lesson_type === 'КОНСУЛЬТАЦИЯ' ? 'is-consult' : ''}` : '';
   return `
-    <div class="lesson-card is-tappable ${state}" data-subject="${escapeHtml(lesson.name)}" role="button" tabindex="0"
+    <div class="lesson-card is-tappable ${state} ${session}" data-subject="${escapeHtml(lesson.name)}" role="button" tabindex="0"
          aria-label="${escapeHtml(lesson.name)}: задания по предмету">
       <span class="lesson-num">${pairNumber(lesson, index)}</span>
       <div class="lesson-title-row">
@@ -98,15 +108,62 @@ function lessonCardHtml(lesson, index, { isToday, nowMinutes }) {
       <div class="lesson-meta">
         <span>${escapeHtml(lesson.time_start)}–${escapeHtml(lesson.time_end)}</span>
         <span class="lesson-room">${escapeHtml(lesson.room || '—')}</span>
-        <span>${escapeHtml(lessonTypeLabel(lesson.lesson_type))}</span>
+        <span class="lesson-type">${escapeHtml(lessonTypeLabel(lesson.lesson_type))}</span>
       </div>
     </div>`;
+}
+
+// --- Сессия: баннер с ближайшим экзаменом над расписанием ---
+let examsCache = [];
+
+async function loadSessionBanner() {
+  const box = document.getElementById('sessionBanner');
+  try {
+    const res = await apiFetch(`/api/exams/${currentGroupId}`);
+    examsCache = res.ok ? await res.json() : [];
+  } catch (e) {
+    examsCache = [];
+  }
+  const exams = examsCache.filter(e => e.lesson_type !== 'КОНСУЛЬТАЦИЯ');
+  if (!exams.length) {
+    box.innerHTML = '';
+    return;
+  }
+  const next = exams[0];
+  const [y, m, d] = next.date.split('-').map(Number);
+  const examDate = new Date(y, m - 1, d);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const days = Math.round((examDate - today) / 86400000);
+  const when = days === 0 ? 'сегодня' : days === 1 ? 'завтра' : `через ${days} дн.`;
+  box.innerHTML = `
+    <button type="button" class="session-banner" onclick="jumpToDate('${next.date}')">
+      <span class="session-icon">🎓</span>
+      <span class="session-text">
+        <span class="session-title">${escapeHtml(lessonTypeLabel(next.lesson_type))}: ${escapeHtml(next.name)}</span>
+        <span class="session-sub">${d} ${MONTHS_GEN[m - 1]}, ${escapeHtml(next.time_start)} · ${when}${exams.length > 1 ? ` · всего ${exams.length}` : ''}</span>
+      </span>
+      <span class="session-arrow">›</span>
+    </button>`;
+}
+
+function jumpToDate(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const target = new Date(y, m - 1, d);
+  currentMonday = getMonday(target);
+  switchTab('schedule');
+  renderSchedule(target);
 }
 
 // --- Отображение расписания ---
 async function renderSchedule(targetDate = null) {
   if (!currentGroupId) return;
   bindLessonTaps();
+  if (!document.getElementById('sessionBanner').dataset.loadedFor ||
+      document.getElementById('sessionBanner').dataset.loadedFor !== String(currentGroupId)) {
+    document.getElementById('sessionBanner').dataset.loadedFor = String(currentGroupId);
+    loadSessionBanner();
+  }
 
   const endOfWeek = new Date(currentMonday);
   endOfWeek.setDate(endOfWeek.getDate() + 6); // по воскресенье включительно
@@ -189,6 +246,7 @@ async function forceRefreshCurrentSchedule() {
   } catch (e) {
     showMessage('Ошибка при обновлении расписания');
   }
+  document.getElementById('sessionBanner').dataset.loadedFor = '';  // экзамены могли появиться
   await fetchSubjectsForSelects();
   await renderSchedule();
 }

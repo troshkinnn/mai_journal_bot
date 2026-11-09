@@ -275,6 +275,7 @@ async function loadGroupData() {
   await fetchSubjectsForSelects();
   await loadDeadlines();
   await renderSchedule();
+  loadMaterials();
 }
 
 // ===== Пользователь и права =====
@@ -312,7 +313,7 @@ function switchTab(screenId, element = null) {
   window.scrollTo({ top: 0, behavior: 'instant' });
   haptic('light');
 
-  if (screenId === 'deadlines') loadDeadlines();
+  if (screenId === 'deadlines') { loadDeadlines(); if (studyTab === 'materials') loadMaterials(); }
   if (screenId === 'help') { loadHelpFeed(); loadRating(); }
   if (screenId === 'profile') { loadMyRequests(); loadProfile(); }
 }
@@ -327,6 +328,7 @@ async function fetchSubjectsForSelects() {
     const options = cachedSubjects.map(s => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
     document.getElementById('filterSubject').innerHTML = '<option value="">Все предметы</option>' + options;
     document.getElementById('reqSubject').innerHTML = options;
+    fillMaterialSubjects();
   } catch (e) {
     console.error('Ошибка загрузки предметов:', e);
   }

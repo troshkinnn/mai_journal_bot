@@ -199,6 +199,8 @@ function refreshHomeworkViews() {
 // ===== Действия на карточке (делегирование: карточки есть и на экране, и в шторке) =====
 
 async function handleHomeworkAction(e) {
+    // Карточки методичек в шторке предмета обрабатывает materials.js
+    if (e.target.closest('.material-card')) return handleMaterialAction(e);
     const btn = e.target.closest('[data-action]');
     if (!btn) return;
     const action = btn.dataset.action;
@@ -261,8 +263,7 @@ async function deleteHomework(hwId) {
 
 function refreshHomeworkPermissions() {
     canManageHomework = !!(userInfo && userInfo.can_manage_homework && userInfo.group_id === currentGroupId);
-    const btn = document.getElementById('btnAddHomework');
-    if (btn) btn.style.display = canManageHomework ? '' : 'none';
+    updateStudyButtons();
 }
 
 // ===== Создание задания =====
@@ -431,6 +432,7 @@ async function openSubjectHomework(subjectName) {
             return;
         }
     }
+    if (materialsLoadedFor !== currentGroupId) await loadMaterials();
     if (sheetSubjectName === subjectName) renderSubjectSheet();
 }
 
@@ -449,6 +451,11 @@ function renderSubjectSheet() {
     if (done.length) {
         html += `<div class="sheet-subtitle">Выполненные (${done.length})</div>`;
         html += done.map(hw => homeworkCardHtml(hw, { showSubject: false })).join('');
+    }
+    const materials = materialsForSubject(sheetSubjectName);
+    if (materials.length) {
+        html += `<div class="sheet-subtitle">Методички (${materials.length})</div>`;
+        html += materials.map(m => materialCardHtml(m, { showSubject: false })).join('');
     }
     body.innerHTML = html;
 

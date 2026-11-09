@@ -4,10 +4,68 @@ async function loadProfile() {
     if (!ratingCache) await loadRating();
     else renderProfileRating(ratingCache.me);
     refreshRolesSection();
+    loadStats();
+}
+
+// ===== Статистика и продуктивность =====
+
+async function loadStats() {
+    const card = document.getElementById('statsCard');
+    if (!currentUserId()) {
+        card.hidden = true;
+        return;
+    }
+    let s;
+    try {
+        const res = await apiFetch('/api/me/stats');
+        if (!res.ok) throw new Error();
+        s = await res.json();
+    } catch (e) {
+        card.hidden = true;
+        return;
+    }
+    card.hidden = false;
+    const p = s.productivity;
+    const ringColor = p === null ? 'var(--muted)' : p >= 80 ? 'var(--success)' : p >= 50 ? 'var(--warning)' : 'var(--danger)';
+    const verdict = p === null ? 'Пока нечего считать'
+        : p >= 90 ? 'Отлично, так держать!'
+        : p >= 70 ? 'Хороший темп'
+        : p >= 50 ? 'Есть что подтянуть'
+        : 'Пора нагонять';
+    let exam = '';
+    if (s.next_exam) {
+        const [y, m, d] = s.next_exam.date.split('-').map(Number);
+        const days = Math.round((new Date(y, m - 1, d) - new Date(new Date().toDateString())) / 86400000);
+        exam = `
+          <button type="button" class="stats-exam" onclick="jumpToDate('${s.next_exam.date}')">
+            🎓 <span><b>${escapeHtml(s.next_exam.name)}</b><br>
+            <small>${d} ${MONTHS_GEN[m - 1]} · через ${days} дн. · экзаменов впереди: ${s.exams_left}</small></span>
+          </button>`;
+    }
+    card.innerHTML = `
+      <div class="stats-head">
+        <div class="stats-ring" style="--p: ${p ?? 0}; --ring: ${ringColor}">
+          <span>${p === null ? '—' : p + '%'}</span>
+        </div>
+        <div>
+          <div class="card-title" style="margin: 0;">Продуктивность</div>
+          <div class="card-hint" style="margin: 2px 0 0;">${verdict}<br>заданий сдано в срок</div>
+        </div>
+      </div>
+      <div class="stats-grid">
+        <div class="stat"><b>${s.homework_done}</b><span>выполнено из ${s.homework_total}</span></div>
+        <div class="stat"><b class="ok">${s.homework_on_time}</b><span>в срок</span></div>
+        <div class="stat"><b class="${s.homework_overdue ? 'bad' : ''}">${s.homework_overdue}</b><span>просрочено</span></div>
+        <div class="stat"><b>${s.homework_active}</b><span>в работе</span></div>
+        <div class="stat"><b>${s.helped}</b><span>помог другим</span></div>
+        <div class="stat"><b>${s.solved_for_me}/${s.asked}</b><span>мне помогли</span></div>
+      </div>
+      ${exam}`;
 }
 
 function renderProfileRating(me) {
     const el = document.getElementById('profRating');
+    if (!el) return;  // счётчик помощи теперь в блоке статистики
     if (!me) {
         el.textContent = '—';
         return;

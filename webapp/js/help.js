@@ -263,7 +263,11 @@ async function loadMyRequests() {
               <article class="request-card">
                 <div class="my-request-head">
                   <span class="badge-subj">${escapeHtml(req.subject_name)}</span>
-                  <span class="status-pill ${view.cls}">${escapeHtml(view.label)}</span>
+                  <span class="my-request-tools">
+                    <span class="status-pill ${view.cls}">${escapeHtml(view.label)}</span>
+                    <button type="button" class="icon-btn icon-btn-xs" title="Убрать запрос" aria-label="Убрать запрос"
+                            onclick="hideMyRequest(${req.id}, '${req.status}')">✕</button>
+                  </span>
                 </div>
                 <div class="request-topic">${escapeHtml(req.topic)}</div>
                 <div class="request-desc request-desc-full">${escapeHtml(req.description)}</div>
@@ -276,6 +280,30 @@ async function loadMyRequests() {
         console.error('Ошибка моих заявок:', err);
         container.innerHTML = '<div class="status-box">Не удалось загрузить ваши запросы</div>';
     }
+}
+
+// Убрать свой запрос: открытый или взятый отменяется (помощнику придёт уведомление), запрос пропадает из списка
+async function hideMyRequest(requestId, status) {
+    const active = status === 'open' || status === 'in_progress';
+    const text = active
+        ? (status === 'in_progress'
+            ? 'Убрать запрос? Он будет отменён, помощник получит уведомление.'
+            : 'Убрать запрос? Он пропадёт из общей ленты.')
+        : 'Убрать запрос из списка?';
+    if (!await askConfirm(text)) return;
+    try {
+        const res = await apiFetch(`/api/help-requests/${requestId}`, { method: 'DELETE' });
+        if (!res.ok) {
+            showMessage(await readError(res, 'Не удалось убрать запрос'));
+            return;
+        }
+        haptic('success');
+        showToast('Запрос убран');
+    } catch (e) {
+        showMessage('Сетевая ошибка');
+    }
+    loadMyRequests();
+    loadHelpFeed();
 }
 
 async function changeRequestStatus(requestId, newStatus) {

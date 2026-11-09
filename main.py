@@ -1,6 +1,8 @@
 import asyncio
 from contextlib import asynccontextmanager
+import hashlib
 import logging
+import re
 from pathlib import Path
 
 from aiogram import Bot, Dispatcher
@@ -10,9 +12,10 @@ from aiogram.types import MenuButtonWebApp, WebAppInfo
 from aiogram.fsm.storage.memory import MemoryStorage
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
-from fastapi import FastAPI
+from apscheduler.triggers.interval import IntervalTrigger
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from api.routes import router as api_router
@@ -20,7 +23,9 @@ from config import config
 from db.engine import create_db, session_maker
 from handlers import routers as bot_routers
 from middlewares.db import DataBaseSession
+from services.bot_commands import setup_bot_commands
 from services.deadline_reminders import REMINDER_HOUR, send_deadline_reminders
+from services.help_followup import FOLLOWUP_CHECK_MINUTES, send_help_followups
 from services.schedule_sync import sync_all_groups_nightly, sync_mai_groups_catalog
 
 logging.basicConfig(level=logging.INFO)
@@ -64,6 +69,7 @@ async def run_bot() -> None:
         try:
             await bot.delete_webhook(drop_pending_updates=True)
             await setup_menu_button()
+            await setup_bot_commands(bot)
             logger.info("Telegram-бот запущен (polling).")
             # handle_signals=False: сигналы остаются за uvicorn
             await dp.start_polling(bot, handle_signals=False, close_bot_session=False)
@@ -113,8 +119,16 @@ async def lifespan(app: FastAPI):
         id="deadline_reminders",
         replace_existing=True,
     )
+    # Вопрос автору заявки «Помогли решить вопрос?» через HELP_FOLLOWUP_HOURS после отклика
+    scheduler.add_job(
+        send_help_followups,
+        trigger=IntervalTrigger(minutes=FOLLOWUP_CHECK_MINUTES),
+        args=[bot, session_maker],
+        id="help_followups",
+        replace_existing=True,
+    )
     scheduler.start()
-    logger.info("🕒 Планировщик ночного обновления расписания запущен.")
+    logger.info("🕒 Планировщик запущен: расписание ночью, напоминания о дедлайнах, вопросы по заявкам.")
 
     yield
 
@@ -160,7 +174,47 @@ app.include_router(api_router)
 webapp_dir = Path(__file__).resolve().parent / "webapp"
 app.mount("/webapp", StaticFiles(directory=str(webapp_dir)), name="webapp")
 
+# Кэш статики. Без Cache-Control браузер, WebView Telegram и Cloudflare (туннель) кэшируют
+# css/js «на глаз» и после обновления отдают старые стили к новой разметке — страница
+# выглядит без стилей. Поэтому: ссылки на css/js в index.html получают версию по хэшу
+# содержимого (?v=...), а сама страница и статика отдаются с no-cache (проверка ETag).
+_ASSET_REF = re.compile(r'(/webapp/(?:css|js)/[\w.-]+\.(?:css|js))\?v=[\w-]+')
+_asset_cache: dict = {"key": None, "version": ""}
 
-@app.get("/")
+
+def asset_version() -> str:
+    """Короткий хэш содержимого css/js. Пересчитывается, только если файлы изменились."""
+    files = sorted(p for p in webapp_dir.rglob("*") if p.suffix in (".css", ".js", ".html"))
+    key = tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in files)
+    if key != _asset_cache["key"]:
+        digest = hashlib.sha256()
+        for p in files:
+            digest.update(p.read_bytes())
+        _asset_cache.update(key=key, version=digest.hexdigest()[:10])
+    return _asset_cache["version"]
+
+
+def render_index() -> str:
+    html = (webapp_dir / "index.html").read_text(encoding="utf-8")
+    return _ASSET_REF.sub(lambda m: f"{m.group(1)}?v={asset_version()}", html)
+
+
+@app.middleware("http")
+async def no_stale_static(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.startswith("/webapp/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+# HEAD нужен сервисам проверки доступности (мониторинг, туннели), иначе они видят 405
+@app.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def root():
-    return FileResponse(webapp_dir / "index.html")
+    return HTMLResponse(render_index())
+
+
+# Браузеры запрашивают /favicon.ico сами, даже при <link rel="icon">
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    return FileResponse(webapp_dir / "favicon.svg", media_type="image/svg+xml")

@@ -7,3 +7,5 @@ __pycache__/
 .envtools/
 *.bak
 *.rej
+uploads/
+.env

@@ -74,12 +74,20 @@ async def test_delete_homework_permissions(client):
 # ---------- группа и роль пользователя ----------
 
 async def test_user_group_exposes_role(client):
-    starosta = (await client.get(f"/api/user/{STAROSTA_ID}/group")).json()
-    student = (await client.get(f"/api/user/{STUDENT_ID}/group")).json()
-    nobody = (await client.get("/api/user/555/group")).json()
+    starosta = (await client.get(f"/api/user/{STAROSTA_ID}/group", headers=auth(STAROSTA_ID))).json()
+    student = (await client.get(f"/api/user/{STUDENT_ID}/group", headers=auth(STUDENT_ID))).json()
+    nobody = (await client.get("/api/user/555/group", headers=auth(555))).json()
     assert starosta["can_manage_homework"] is True and starosta["role"] == "starosta"
     assert student["can_manage_homework"] is False
     assert nobody["has_group"] is False and nobody["can_manage_homework"] is False
+
+
+async def test_user_group_requires_own_signature(client):
+    assert (await client.get(f"/api/user/{STAROSTA_ID}/group")).status_code == 401
+    assert (await client.get(f"/api/user/{STAROSTA_ID}/group", headers=auth(STUDENT_ID))).status_code == 403
+    # основатель может посмотреть любого
+    r = await client.get(f"/api/user/{STAROSTA_ID}/group", headers=auth(OWNER_ID))
+    assert r.status_code == 200 and r.json()["role"] == "starosta"
 
 
 async def test_select_group_uses_signed_id(client, maker):

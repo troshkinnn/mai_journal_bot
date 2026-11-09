@@ -39,7 +39,7 @@ async def start_handler(message: Message, session):
     if not memberships:
         text = get_text("welcome") + "\n\n" + get_text("no_group")
     else:
-        text = get_text("welcome")
+        text = get_text("welcome") + "\n\n" + get_text("quick_commands")
 
     try:
         await message.answer(text, reply_markup=markup)

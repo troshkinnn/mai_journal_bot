@@ -221,3 +221,18 @@ async def test_reminders_only_user_and_blocked_bot(maker, monkeypatch):
 async def test_reminders_no_homework(maker):
     bot = make_bot()
     assert await dr.send_deadline_reminders(bot, maker, now=datetime(2026, 1, 1, tzinfo=dr.TZ)) == 0
+
+
+async def test_reminders_skip_homework_marked_done(maker, monkeypatch):
+    from db.models import HomeworkDone
+
+    monkeypatch.setattr(dr, "SEND_DELAY", 0)
+    await _seed_homework(maker)
+    async with maker() as s:
+        s.add(HomeworkDone(homework_id=1, telegram_id=STUDENT_ID))  # студент уже сделал матанализ
+        await s.commit()
+
+    bot = make_bot()
+    assert await dr.send_deadline_reminders(bot, maker, now=NOW) == 2
+    chats = {c.kwargs["chat_id"] for c in bot.send_message.call_args_list}
+    assert chats == {STAROSTA_ID, 200}  # остальным напоминание по-прежнему приходит

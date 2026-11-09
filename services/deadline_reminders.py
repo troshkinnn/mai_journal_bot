@@ -1,8 +1,8 @@
 """Напоминания о дедлайнах ДЗ: в личку каждому студенту группы за день до срока.
 
 Запускается планировщиком из main.py раз в сутки (REMINDER_HOUR по Москве).
-Выполненные задания в приложении удаляются, поэтому напоминание уходит
-по всем заданиям группы, у которых дедлайн завтра.
+Напоминание уходит по заданиям группы с дедлайном завтра, кроме тех,
+которые студент уже отметил у себя выполненными (таблица homework_done).
 """
 
 import asyncio
@@ -18,7 +18,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from sqlalchemy import select
 
 from config import config
-from db.models import Homework, Student, Subject
+from db.models import Homework, HomeworkDone, Student, Subject
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +93,7 @@ async def send_deadline_reminders(
         async with session_pool() as session:
             rows = (
                 await session.execute(
-                    select(Subject.group_id, Subject.name, Homework.text)
+                    select(Homework.id, Subject.group_id, Subject.name, Homework.text)
                     .join(Subject, Homework.subject_id == Subject.id)
                     .where(Homework.deadline == day)
                     .order_by(Subject.name)
@@ -103,19 +103,32 @@ async def send_deadline_reminders(
                 logger.info("Напоминания: заданий с дедлайном %s нет.", day)
                 return 0
 
-            by_group: dict[int, list[tuple[str, str]]] = defaultdict(list)
-            for group_id, subject_name, text in rows:
-                by_group[group_id].append((subject_name, text))
+            by_group: dict[int, list[tuple[int, str, str]]] = defaultdict(list)
+            for hw_id, group_id, subject_name, text in rows:
+                by_group[group_id].append((hw_id, subject_name, text))
 
             stmt = select(Student.telegram_id, Student.group_id).where(Student.group_id.in_(list(by_group)))
             if only_user_id is not None:
                 stmt = stmt.where(Student.telegram_id == only_user_id)
             students = (await session.execute(stmt)).all()
 
+            done = set(
+                (
+                    await session.execute(
+                        select(HomeworkDone.telegram_id, HomeworkDone.homework_id).where(
+                            HomeworkDone.homework_id.in_([r[0] for r in rows])
+                        )
+                    )
+                ).all()
+            )
+
         markup = _markup()
         sent = 0
         for telegram_id, group_id in students:
-            if await _send_one(bot, telegram_id, format_reminder(by_group[group_id]), markup):
+            items = [(subj, text) for hw_id, subj, text in by_group[group_id] if (telegram_id, hw_id) not in done]
+            if not items:
+                continue  # всё, что завтра сдавать, студент уже сделал
+            if await _send_one(bot, telegram_id, format_reminder(items), markup):
                 sent += 1
             await asyncio.sleep(SEND_DELAY)
 

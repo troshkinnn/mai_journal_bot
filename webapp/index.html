@@ -1,916 +1,376 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-theme="dark">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
   <title>Дневник МАИ</title>
-  <script src="/webapp/js/auth-fetch.js"></script>
+  <link rel="icon" href="/webapp/favicon.svg" type="image/svg+xml">
+  <script>
+    // Тема до первой отрисовки, чтобы не мигал светлый экран. По умолчанию тёмная.
+    (function () {
+      var theme = 'dark';
+      try { theme = localStorage.getItem('theme') === 'light' ? 'light' : 'dark'; } catch (e) {}
+      document.documentElement.setAttribute('data-theme', theme);
+    })();
+  </script>
+  <script src="/webapp/js/auth-fetch.js?v=dev"></script>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="/webapp/css/styles.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/webapp/css/styles.css?v=dev">
 </head>
 <body>
 
-  <!-- ================= 1. ЭКРАН РАСПИСАНИЯ ================= -->
-  <section id="screen-schedule" class="screen active">
-    <div class="week-nav-bar">
-      <button class="week-btn" onclick="shiftWeek(-1)">←</button>
-      <div class="week-title-wrap" onclick="openCalendar()">
-        <div class="week-title" id="weekRangeTitle">Загрузка...</div>
-        <div class="week-subtitle">📅 Нажми для выбора дня</div>
+  <!-- ================= ШАПКА ================= -->
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">МАИ</span>
+      <div class="brand-text">
+        <div class="brand-title">Дневник МАИ</div>
+        <button type="button" class="brand-sub" id="headerGroup" onclick="openGroupSelectModal()">Выберите группу</button>
       </div>
-      <button class="week-btn" onclick="shiftWeek(1)">→</button>
     </div>
+    <button type="button" class="icon-btn" id="themeToggle" onclick="toggleTheme()" aria-label="Сменить тему">
+      <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M4.2 4.2l1.8 1.8M18 18l1.8 1.8M2 12h2.5M19.5 12H22M4.2 19.8 6 18M18 6l1.8-1.8"/></svg>
+    </button>
+  </header>
 
-    <div id="scheduleDaysContainer"></div>
-  </section>
+  <main class="app">
+    <!-- ================= 1. РАСПИСАНИЕ ================= -->
+    <section id="screen-schedule" class="screen active">
+      <div class="toolbar">
+        <button type="button" class="icon-btn" onclick="openCalendar()" aria-label="Выбрать дату">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+        </button>
+        <button type="button" class="pill pill-group" id="groupPill" onclick="openGroupSelectModal()">Группа</button>
+        <div class="week-switch">
+          <button type="button" class="week-arrow" onclick="shiftWeek(-1)" aria-label="Предыдущая неделя">‹</button>
+          <button type="button" class="pill" id="weekRangeTitle" onclick="goToToday()" title="К текущей неделе">Неделя</button>
+          <button type="button" class="week-arrow" onclick="shiftWeek(1)" aria-label="Следующая неделя">›</button>
+        </div>
+      </div>
+      <div id="sessionBanner"></div>
+      <div id="scheduleDaysContainer"></div>
+    </section>
 
-    <!-- ================= 2. ЭКРАН ДЕДЛАЙНОВ ================= -->
-  <section id="screen-deadlines" class="screen">
-    <div class="deadlines-header">
-      <div class="section-title">Актуальные задания и контрольные</div>
-      <button class="btn-create-help" id="btnAddHomework" style="display: none;" onclick="openCreateHomeworkModal()">
-        <span>➕</span> Добавить задание
-      </button>
-    </div>
-    <div id="deadlinesList" class="deadline-list"></div>
-  </section>
+    <!-- ================= 2. ДЕДЛАЙНЫ ================= -->
+    <section id="screen-deadlines" class="screen">
+      <div class="screen-head">
+        <h1 class="screen-title">Учёба</h1>
+        <button type="button" class="btn btn-primary btn-sm" id="btnAddHomework" style="display: none;" onclick="openCreateHomeworkModal()">
+          + Задание
+        </button>
+        <button type="button" class="btn btn-primary btn-sm" id="btnAddMaterial" style="display: none;" onclick="openCreateMaterialModal()">
+          + Материал
+        </button>
+      </div>
+      <div class="segmented segmented-wide" role="tablist" aria-label="Раздел">
+        <button type="button" role="tab" data-study-tab="homework" class="active" onclick="switchStudyTab('homework')">Задания</button>
+        <button type="button" role="tab" data-study-tab="materials" onclick="switchStudyTab('materials')">Методички</button>
+      </div>
+      <div id="studyHomework">
+        <div id="deadlineFilterChip"></div>
+        <div id="deadlinesList" class="deadline-list"></div>
+      </div>
+      <div id="studyMaterials" hidden>
+        <select id="materialsSubject" class="field field-sm" onchange="renderMaterials()" aria-label="Предмет">
+          <option value="">Все предметы</option>
+        </select>
+        <div id="materialsList" class="deadline-list"></div>
+      </div>
+    </section>
 
-  <!-- ================= 3. ЭКРАН ПОМОЩИ ================= -->
-  <section id="screen-help" class="screen">
-    <div class="help-toolbar">
+    <!-- ================= 3. ПОМОЩЬ ================= -->
+    <section id="screen-help" class="screen">
+      <div class="screen-head">
+        <h1 class="screen-title">Взаимопомощь</h1>
+        <button type="button" class="btn btn-primary btn-sm" onclick="openCreateHelpModal()">+ Попросить</button>
+      </div>
+
+      <div id="ratingCard" class="card rating-card"></div>
+
       <div class="filter-row">
-        <select id="filterCourse" class="filter-select" onchange="loadHelpFeed()">
+        <select id="filterCourse" class="field field-sm" onchange="loadHelpFeed()" aria-label="Курс">
           <option value="">Все курсы</option>
           <option value="1">1 курс</option>
           <option value="2">2 курс</option>
           <option value="3">3 курс</option>
           <option value="4">4 курс</option>
+          <option value="5">5 курс</option>
+          <option value="6">6 курс</option>
         </select>
-        <select id="filterSubject" class="filter-select" onchange="loadHelpFeed()">
+        <select id="filterSubject" class="field field-sm" onchange="loadHelpFeed()" aria-label="Предмет">
           <option value="">Все предметы</option>
         </select>
       </div>
-      <button class="btn-create-help" onclick="openCreateHelpModal()">
-        <span>➕</span> Попросить помощь
-      </button>
-    </div>
 
-    <div id="helpRequestsFeed"></div>
-  </section>
+      <div id="helpRequestsFeed"></div>
+    </section>
 
-  <!-- ================= 4. ЭКРАН АККАУНТА (ПРОФИЛЬ) ================= -->
-  <section id="screen-profile" class="screen">
-    <div style="background: var(--card-bg); border-radius: 16px; padding: 18px; margin-bottom: 20px; border: 1px solid var(--border-color);">
-      <h2 id="profName" style="font-size: 18px; margin-bottom: 4px;">Студент МАИ</h2>
-      <p id="profId" style="color: var(--hint-color); font-size: 13px; margin-bottom: 12px;">ID: —</p>
-
-      <div class="group-info-card">
-        <div>
-          <div style="font-size: 11px; color: var(--hint-color); text-transform: uppercase;">Моя группа</div>
-          <div id="profGroupName" class="group-info-title">Не выбрана</div>
+    <!-- ================= 4. ПРОФИЛЬ ================= -->
+    <section id="screen-profile" class="screen">
+      <div class="card profile-card">
+        <div class="avatar" id="profAvatar">М</div>
+        <div class="profile-main">
+          <h2 id="profName" class="profile-name">Студент МАИ</h2>
+          <button type="button" class="profile-id" id="profId" onclick="copyMyId()">ID: —</button>
         </div>
-        <button class="btn-change-group" onclick="openGroupSelectModal()">Сменить</button>
+        <span class="role-pill" id="profRole" hidden></span>
       </div>
-    </div>
 
-    <div class="section-title">Мои запросы о помощи</div>
-    <div id="myRequestsContainer"></div>
-  </section>
+      <div class="card stats-card" id="statsCard" hidden></div>
 
-  <!-- ================= МОДАЛКА: ВЫБОР ГРУППЫ СТУДЕНТА ================= -->
+      <div class="card settings-card">
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Моя группа</div>
+            <div id="profGroupName" class="setting-value">Не выбрана</div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="openGroupSelectModal()">Сменить</button>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">Тема</div>
+          <div class="segmented" role="radiogroup" aria-label="Тема">
+            <button type="button" data-theme-option="dark" onclick="setTheme('dark')">Тёмная</button>
+            <button type="button" data-theme-option="light" onclick="setTheme('light')">Светлая</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Назначение ролей: видно старосте, куратору и основателям -->
+      <div class="card" id="rolesSection" hidden>
+        <h3 class="card-title">Роли в группе</h3>
+        <p class="card-hint">Назначьте представителя по Telegram ID. Свой ID человек узнаёт командой <b>/myid</b> у бота
+          или в своём профиле здесь. После назначения у него сразу появится добавление заданий.</p>
+        <form class="role-form" onsubmit="submitRole(event)">
+          <input type="text" id="roleTgId" class="field" inputmode="numeric" pattern="[0-9]{1,15}" placeholder="Telegram ID" required>
+          <select id="roleSelect" class="field" aria-label="Роль"></select>
+          <button type="submit" class="btn btn-primary">Назначить</button>
+        </form>
+        <div id="membersList" class="members-list"></div>
+      </div>
+
+      <h3 class="section-title">Мои запросы о помощи</h3>
+      <div id="myRequestsContainer"></div>
+    </section>
+  </main>
+
+  <!-- ================= НИЖНЯЯ НАВИГАЦИЯ ================= -->
+  <nav class="bottom-nav" aria-label="Разделы">
+    <button type="button" class="nav-item active" data-screen="schedule" onclick="switchTab('schedule', this)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+      <span>Расписание</span>
+    </button>
+    <button type="button" class="nav-item" data-screen="deadlines" onclick="switchTab('deadlines', this)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5zM13 4h5.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H13z"/><path d="M7 8h1.5M7 11h1.5M16 8h1M16 11h1"/></svg>
+      <span>Учёба</span>
+    </button>
+    <button type="button" class="nav-item" data-screen="help" onclick="switchTab('help', this)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A1.5 1.5 0 0 1 4 14.5z"/></svg>
+      <span>Помощь</span>
+    </button>
+    <button type="button" class="nav-item" data-screen="profile" onclick="switchTab('profile', this)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>
+      <span>Профиль</span>
+    </button>
+  </nav>
+
+  <!-- ================= МОДАЛКА: ВЫБОР ГРУППЫ ================= -->
   <div id="groupSelectModal" class="modal-overlay">
-    <div class="calendar-modal" style="max-width: 350px;">
-      <div class="group-top-bar">
-        <h3 style="font-size: 15px;">Выберите группу</h3>
-        <button class="btn-sync-catalog" onclick="syncCatalogFromMAI()">🔄 Обновить с mai.ru</button>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="groupModalTitle">
+      <div class="modal-head">
+        <h3 id="groupModalTitle" class="modal-title">Выберите группу</h3>
+        <button type="button" class="link-btn" id="btnSyncCatalog" onclick="syncCatalogFromMAI()" hidden>Обновить с mai.ru</button>
       </div>
-      <div id="groupCountBadge" class="group-count-badge" style="margin-bottom: 8px;">Загрузка списка групп...</div>
-
-      <div class="group-search-box">
-        <input
-          type="text"
-          id="groupSearchInput"
-          class="form-input"
-          placeholder="🔍 Поиск группы (напр. М3О-119)..."
-          oninput="filterGroupsList(this.value)"
-        >
-      </div>
-
-      <div class="group-list-container" id="groupsListContainer"></div>
-
-      <button
-        id="btnCloseGroupModal"
-        type="button"
-        class="btn-secondary"
-        style="width: 100%; display: none;"
-        onclick="closeGroupSelectModal()"
-      >
+      <div id="groupCountBadge" class="modal-hint">Загрузка списка групп...</div>
+      <input type="search" id="groupSearchInput" class="field" placeholder="Поиск, например М8О-108БВ-26"
+             oninput="filterGroupsList(this.value)" autocomplete="off">
+      <div class="group-list" id="groupsListContainer"></div>
+      <button id="btnCloseGroupModal" type="button" class="btn btn-ghost btn-block" style="display: none;" onclick="closeGroupSelectModal()">
         Отмена
       </button>
     </div>
   </div>
 
-  <!-- ================= МОДАЛКА: КАЛЕНДАРЬ МЕСЯЦА ================= -->
+  <!-- ================= МОДАЛКА: КАЛЕНДАРЬ РАСПИСАНИЯ ================= -->
   <div id="calendarModal" class="modal-overlay" onclick="closeCalendar()">
-    <div class="calendar-modal" onclick="event.stopPropagation()">
+    <div class="modal" onclick="event.stopPropagation()">
       <div class="calendar-header">
-        <button class="week-btn" onclick="shiftMonth(-1)">←</button>
-        <span id="calMonthTitle">Месяц Год</span>
-        <button class="week-btn" onclick="shiftMonth(1)">→</button>
+        <button type="button" class="week-arrow" onclick="shiftMonth(-1)" aria-label="Предыдущий месяц">‹</button>
+        <span id="calMonthTitle">Месяц</span>
+        <button type="button" class="week-arrow" onclick="shiftMonth(1)" aria-label="Следующий месяц">›</button>
       </div>
       <div class="cal-grid" id="calGrid"></div>
     </div>
   </div>
 
-  <!-- ================= МОДАЛКА: «ЖЕЛАЕТЕ ПОМОЧЬ?» ================= -->
+  <!-- ================= МОДАЛКА: «ПОМОЧЬ?» ================= -->
   <div id="modalRespondHelp" class="modal-overlay" onclick="closeRespondModal()">
-    <div class="calendar-modal" onclick="event.stopPropagation()">
-      <h3 style="font-size: 16px; margin-bottom: 8px;">Желаете помочь?</h3>
-      <p id="respondModalText" style="font-size: 13px; color: var(--hint-color); margin-bottom: 16px; line-height: 1.4;"></p>
-      <div style="display: flex; gap: 10px;">
-        <button class="btn-secondary" style="flex: 1;" onclick="closeRespondModal()">Отмена</button>
-        <button class="btn-submit" style="flex: 1;" onclick="confirmHelpOffer()">Да, помочь</button>
+    <div class="modal" onclick="event.stopPropagation()">
+      <h3 class="modal-title">Помочь с вопросом?</h3>
+      <p id="respondModalText" class="modal-text"></p>
+      <p class="modal-hint">Откроется личный чат с автором, а ему придёт сообщение от бота с вашими контактами.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" onclick="closeRespondModal()">Отмена</button>
+        <button type="button" class="btn btn-primary" id="btnConfirmHelp" onclick="confirmHelpOffer()">Помочь и написать</button>
       </div>
     </div>
   </div>
 
-<!-- ================= МОДАЛКА: СОЗДАТЬ ДЗ ================= -->
+  <!-- ================= МОДАЛКА: НОВОЕ ЗАДАНИЕ ================= -->
   <div id="modalCreateHomework" class="modal-overlay" onclick="closeCreateHomeworkModal()">
-  <div class="calendar-modal" style="max-width: 360px;" onclick="event.stopPropagation()">
-    <h3 style="font-size: 16px; margin-bottom: 14px;">Новое задание</h3>
-    <form onsubmit="submitHomework(event)">
-      <div class="form-group">
-        <label class="form-label">Предмет</label>
-        <select id="hwSubject" class="form-select" required></select>
-      </div>
-      <div class="form-group">
-        <label class="form-label">Задание</label>
-        <textarea id="hwText" class="form-textarea" required></textarea>
-      </div>
-      <div class="form-group">
+    <div class="modal modal-scroll" onclick="event.stopPropagation()">
+      <h3 class="modal-title">Новое задание</h3>
+      <form onsubmit="submitHomework(event)">
+        <label class="form-label" for="hwSubject">Предмет</label>
+        <select id="hwSubject" class="field" required></select>
+
+        <label class="form-label" for="hwText">Задание</label>
+        <textarea id="hwText" class="field field-area" maxlength="2000" required placeholder="Что нужно сделать"></textarea>
+
         <label class="form-label">Срок сдачи</label>
         <input type="hidden" id="hwDeadline">
-        <button type="button" id="hwDeadlineBtn" class="form-input date-field" onclick="openHwCalendar()">
-          Выбрать дату
+        <button type="button" id="hwDeadlineBtn" class="field date-field" onclick="openHwCalendar()">Выбрать дату</button>
+
+        <label class="form-label">Файлы <span class="form-note" id="hwFilesNote"></span></label>
+        <input type="file" id="hwFiles" multiple hidden onchange="hwPicker.pick(this)">
+        <button type="button" id="hwFilesBtn" class="btn btn-ghost btn-block" onclick="document.getElementById('hwFiles').click()">
+          📎 Прикрепить файлы
         </button>
-      </div>
-      <div style="display: flex; gap: 10px; margin-top: 16px;">
-        <button type="button" class="btn-secondary" style="flex: 1;" onclick="closeCreateHomeworkModal()">Отмена</button>
-        <button type="submit" class="btn-submit" style="flex: 1;">Сохранить</button>
-      </div>
-    </form>
-  </div>
-</div>
+        <div id="hwFilesList" class="pending-files"></div>
 
-<!-- ================= МОДАЛКА: КАЛЕНДАРЬ ДЛЯ СРОКА ДЗ ================= -->
-<div id="modalHwCalendar" class="modal-overlay" onclick="closeHwCalendar()">
-  <div class="calendar-modal" onclick="event.stopPropagation()">
-    <div class="calendar-header">
-      <button class="week-btn" onclick="shiftHwMonth(-1)">←</button>
-      <span id="hwCalMonthTitle">Месяц Год</span>
-      <button class="week-btn" onclick="shiftHwMonth(1)">→</button>
-    </div>
-    <div class="cal-grid" id="hwCalGrid"></div>
-    <button type="button" class="btn-secondary" style="width: 100%; margin-top: 14px;" onclick="clearHwDeadline()">
-      Без срока
-    </button>
-  </div>
-</div>
-
-  <!-- ================= МОДАЛКА: ПОПРОСИТЬ ПОМОЩЬ ================= -->
-  <div id="modalCreateHelp" class="modal-overlay" onclick="closeCreateHelpModal()">
-    <div class="calendar-modal" style="max-width: 360px;" onclick="event.stopPropagation()">
-      <h3 style="font-size: 16px; margin-bottom: 14px;">Попросить помощь</h3>
-      <form onsubmit="submitNewHelpRequest(event)">
-        <div class="form-group">
-          <label class="form-label">Предмет</label>
-          <select id="reqSubject" class="form-select" required></select>
-        </div>
-        <div class="form-group">
-          <label class="form-label">Курс</label>
-          <select id="reqCourse" class="form-select" required>
-            <option value="1">1 курс</option>
-            <option value="2">2 курс</option>
-            <option value="3">3 курс</option>
-            <option value="4">4 курс</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label class="form-label">Тема / Задача</label>
-          <input type="text" id="reqTopic" class="form-input" placeholder="Например: Матричные уравнения №4" required>
-        </div>
-        <div class="form-group">
-          <label class="form-label">В чём именно сложность?</label>
-          <textarea id="reqDesc" class="form-textarea" placeholder="Опиши свой вопрос..." required></textarea>
-        </div>
-        <div style="display: flex; gap: 10px; margin-top: 16px;">
-          <button type="button" class="btn-secondary" style="flex: 1;" onclick="closeCreateHelpModal()">Отмена</button>
-          <button type="submit" class="btn-submit" style="flex: 1;">Опубликовать</button>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" onclick="closeCreateHomeworkModal()">Отмена</button>
+          <button type="submit" id="hwSubmitBtn" class="btn btn-primary">Сохранить</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- ================= НИЖНИЙ НАВИГАЦИОННЫЙ БАР ================= -->
-  <nav class="bottom-nav">
-    <div class="nav-item active" onclick="switchTab('schedule', this)">
-      <div class="nav-icon">📅</div>
-      <span>Расписание</span>
-    </div>
-    <div class="nav-item" onclick="switchTab('deadlines', this)">
-      <div class="nav-icon">⏳</div>
-      <span>Дедлайны</span>
-    </div>
-    <div class="nav-item" onclick="switchTab('help', this)">
-      <div class="nav-icon">💬</div>
-      <span>Помощь</span>
-    </div>
-    <div class="nav-item" onclick="switchTab('profile', this)">
-      <div class="nav-icon">👤</div>
-      <span>Профиль</span>
-    </div>
-  </nav>
-
-  <script>
-    const tg = window.Telegram?.WebApp;
-    if (tg) {
-      tg.ready();
-      tg.expand();
-    }
-
-    let allGroups = [];
-    let currentGroupId = parseInt(localStorage.getItem('user_group_id')) || null;
-    let currentGroupName = localStorage.getItem('user_group_name') || '';
-
-    let cachedSubjects = [];
-    let selectedRequest = null;
-    let currentMonday = getMonday(new Date());
-    let calendarDate = new Date();
-
-    // Форматирование даты в локальный YYYY-MM-DD без сдвига в UTC
-    function toDateKey(date) {
-      const y = date.getFullYear();
-      const m = String(date.getMonth() + 1).padStart(2, '0');
-      const d = String(date.getDate()).padStart(2, '0');
-      return `${y}-${m}-${d}`;
-    }
-
-    function getMonday(d) {
-      const date = new Date(d);
-      const day = date.getDay(); // 0 - вс, 1 - пн
-      const diff = day === 0 ? -6 : 1 - day;
-      date.setDate(date.getDate() + diff);
-      date.setHours(0, 0, 0, 0);
-      return date;
-    }
-
-    function formatDate(d) {
-      return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
-    }
-
-    function shiftWeek(offset) {
-      currentMonday.setDate(currentMonday.getDate() + offset * 7);
-      renderSchedule();
-    }
-
-    // --- 1. Отображение расписания ---
-    async function renderSchedule(targetDate = null) {
-      if (!currentGroupId) return;
-
-      const endOfWeek = new Date(currentMonday);
-      endOfWeek.setDate(endOfWeek.getDate() + 6); // по воскресенье включительно
-
-      const fromIso = toDateKey(currentMonday);
-      const toIso = toDateKey(endOfWeek);
-
-      document.getElementById('weekRangeTitle').textContent =
-        `${formatDate(currentMonday)} — ${formatDate(endOfWeek)}`;
-
-      const container = document.getElementById('scheduleDaysContainer');
-      container.innerHTML = '<div class="status-box">Загрузка расписания с mai.ru...</div>';
-
-      let lessons = [];
-      try {
-        const res = await fetch(`/api/schedule/${currentGroupId}?date_from=${fromIso}&date_to=${toIso}`);
-        if (res.ok) {
-          lessons = await res.json();
-        }
-      } catch (err) {
-        console.error('Ошибка загрузки пар:', err);
-      }
-
-      container.innerHTML = '';
-      const dayNames = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'];
-      const todayStr = new Date().toDateString();
-
-      for (let i = 0; i < 6; i++) {
-        const loopDate = new Date(currentMonday);
-        loopDate.setDate(loopDate.getDate() + i);
-        const dateKey = toDateKey(loopDate);
-        const isTarget = targetDate && targetDate.toDateString() === loopDate.toDateString();
-        const isToday = loopDate.toDateString() === todayStr;
-
-        const dayLessons = lessons.filter(l => l.date === dateKey);
-
-        const dayEl = document.createElement('div');
-        dayEl.className = `day-container ${isTarget || isToday ? 'highlight' : ''}`;
-        dayEl.id = `day-${dateKey}`;
-
-        let lessonsHtml = '';
-        if (dayLessons.length === 0) {
-          lessonsHtml = '<div style="font-size: 13px; color: var(--hint-color); padding: 4px 0;">Занятий нет 🎉</div>';
-        } else {
-          lessonsHtml = dayLessons.map(lesson => `
-            <div class="lesson-card">
-              <div class="lesson-meta">
-                <span>${lesson.time_start} - ${lesson.time_end} • ${lesson.lesson_type || 'Пара'}</span>
-                <span>${lesson.room || '—'}</span>
-              </div>
-              <div class="lesson-title">${lesson.name}</div>
-              <div class="lesson-teacher">👨‍🏫 ${lesson.teacher_name || 'Преподаватель не указан'}</div>
-            </div>
-          `).join('');
-        }
-
-        dayEl.innerHTML = `
-          <div class="day-header">
-            <span class="day-name">${dayNames[i]}</span>
-            <span class="day-date">${formatDate(loopDate)}</span>
+  <!-- ================= ШТОРКА: ЗАДАНИЯ ПО ПРЕДМЕТУ ================= -->
+  <div id="subjectSheetOverlay" class="sheet-overlay" onclick="closeSubjectSheet()">
+    <div class="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="subjectSheetTitle" onclick="event.stopPropagation()">
+      <div class="sheet-drag-area">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <div>
+            <div class="sheet-kicker">Задания по предмету</div>
+            <h3 id="subjectSheetTitle" class="sheet-title"></h3>
           </div>
-          ${lessonsHtml}
-        `;
-        container.appendChild(dayEl);
-      }
+          <button type="button" class="icon-btn icon-btn-sm" onclick="closeSubjectSheet()" aria-label="Закрыть">✕</button>
+        </div>
+      </div>
+      <div id="subjectSheetBody" class="sheet-body"></div>
+      <div class="sheet-footer">
+        <button type="button" id="subjectSheetAdd" class="btn btn-ghost" style="display: none;">+ Задание</button>
+        <button type="button" class="btn btn-primary" onclick="openAllDeadlinesForSheet()">Все дедлайны</button>
+      </div>
+    </div>
+  </div>
 
-      if (lessons.length === 0) {
-        const noticeEl = document.createElement('div');
-        noticeEl.className = 'status-box';
-        noticeEl.style.marginTop = '12px';
-        noticeEl.innerHTML = `
-          <p style="margin-bottom: 8px;">На эту неделю пары не найдены</p>
-          <button class="btn-secondary" onclick="forceRefreshCurrentSchedule()">🔄 Принудительно обновить с mai.ru</button>
-        `;
-        container.appendChild(noticeEl);
-      }
+  <!-- ================= МОДАЛКА: КАЛЕНДАРЬ СРОКА ================= -->
+  <div id="modalHwCalendar" class="modal-overlay" onclick="closeHwCalendar()">
+    <div class="modal" onclick="event.stopPropagation()">
+      <div class="calendar-header">
+        <button type="button" class="week-arrow" onclick="shiftHwMonth(-1)" aria-label="Предыдущий месяц">‹</button>
+        <span id="hwCalMonthTitle">Месяц</span>
+        <button type="button" class="week-arrow" onclick="shiftHwMonth(1)" aria-label="Следующий месяц">›</button>
+      </div>
+      <div class="cal-grid" id="hwCalGrid"></div>
+      <button type="button" class="btn btn-ghost btn-block" style="margin-top: 14px;" onclick="clearHwDeadline()">Без срока</button>
+    </div>
+  </div>
 
-      if (targetDate) {
-        const targetKey = toDateKey(targetDate);
-        setTimeout(() => {
-          const el = document.getElementById(`day-${targetKey}`);
-          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }, 120);
-      }
-    }
+  <!-- ================= МОДАЛКА: ПОПРОСИТЬ ПОМОЩЬ ================= -->
+  <div id="modalCreateHelp" class="modal-overlay" onclick="closeCreateHelpModal()">
+    <div class="modal modal-scroll" onclick="event.stopPropagation()">
+      <h3 class="modal-title">Попросить помощь</h3>
+      <form onsubmit="submitNewHelpRequest(event)">
+        <label class="form-label" for="reqSubject">Предмет</label>
+        <select id="reqSubject" class="field" required></select>
 
-    async function forceRefreshCurrentSchedule() {
-      if (!currentGroupId) return;
-      const container = document.getElementById('scheduleDaysContainer');
-      container.innerHTML = '<div class="status-box">Скачиваем расписание с сайта МАИ...</div>';
-      try {
-        await fetch(`/api/schedule/sync/${currentGroupId}`, { method: 'POST' });
-        await fetchSubjectsForSelects();
-        await renderSchedule();
-      } catch (e) {
-        alert('Ошибка при обновлении расписания');
-      }
-    }
+        <label class="form-label" for="reqCourse">Курс</label>
+        <select id="reqCourse" class="field" required>
+          <option value="1">1 курс</option>
+          <option value="2">2 курс</option>
+          <option value="3">3 курс</option>
+          <option value="4">4 курс</option>
+          <option value="5">5 курс</option>
+          <option value="6">6 курс</option>
+        </select>
 
-    // --- 2. Логика групп ---
-    async function loadAllGroupsCatalog() {
-      const badge = document.getElementById('groupCountBadge');
-      try {
-        const res = await fetch('/api/groups');
-        if (res.ok) {
-          allGroups = await res.json();
-          badge.textContent = `Доступно групп с сайта МАИ: ${allGroups.length}`;
-          renderGroupsList(allGroups);
-        }
-      } catch (err) {
-        badge.textContent = 'Ошибка загрузки групп';
-      }
-    }
+        <label class="form-label" for="reqTopic">Тема / задача</label>
+        <input type="text" id="reqTopic" class="field" maxlength="200" placeholder="Например: матричные уравнения №4" required>
 
-    async function syncCatalogFromMAI() {
-      const badge = document.getElementById('groupCountBadge');
-      badge.textContent = '⏳ Загрузка всех групп с сайта mai.ru...';
-      try {
-        const res = await fetch('/api/groups/sync-catalog', { method: 'POST' });
-        if (res.ok) {
-          await loadAllGroupsCatalog();
-          if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-        }
-      } catch (err) {
-        alert('Не удалось синхронизировать каталог с mai.ru');
-        await loadAllGroupsCatalog();
-      }
-    }
+        <label class="form-label" for="reqDesc">В чём именно сложность?</label>
+        <textarea id="reqDesc" class="field field-area" maxlength="3000" placeholder="Опиши свой вопрос" required></textarea>
 
-    function renderGroupsList(list) {
-      const container = document.getElementById('groupsListContainer');
-      if (!list || list.length === 0) {
-        container.innerHTML = '<div style="text-align:center; color:var(--hint-color); padding:16px;">Ничего не найдено</div>';
-        return;
-      }
-
-      container.innerHTML = list.map(g => `
-        <button
-          type="button"
-          class="group-item-btn ${g.id === currentGroupId ? 'selected' : ''}"
-          onclick="selectGroupAndSave(${g.id}, '${g.name}')"
-        >
-          <span>${g.name}</span>
-          ${g.id === currentGroupId ? '<span>✓</span>' : ''}
+        <label class="form-label">Фото задачи или файлы <span class="form-note" id="reqFilesNote"></span></label>
+        <input type="file" id="reqFiles" multiple hidden onchange="reqPicker.pick(this)">
+        <button type="button" id="reqFilesBtn" class="btn btn-ghost btn-block" onclick="document.getElementById('reqFiles').click()">
+          📎 Прикрепить файлы
         </button>
-      `).join('');
-    }
-
-    function filterGroupsList(searchText) {
-      const query = searchText.trim().toUpperCase();
-      const filtered = allGroups.filter(g => g.name.toUpperCase().includes(query));
-
-      if (filtered.length === 0 && query.length >= 3) {
-        const container = document.getElementById('groupsListContainer');
-        container.innerHTML = `
-          <div style="text-align: center; padding: 14px 6px;">
-            <p style="font-size: 13px; color: var(--hint-color); margin-bottom: 12px;">
-              Группы "<b>${query}</b>" пока нет в каталоге
-            </p>
-            <button type="button" class="btn-submit" style="padding: 10px; font-size: 13px;" onclick="addNewGroupFromInput('${query}')">
-              ➕ Добавить "${query}" и загрузить пары
-            </button>
-          </div>
-        `;
-        return;
-      }
-
-      renderGroupsList(filtered);
-    }
-
-    async function addNewGroupFromInput(groupName) {
-      try {
-        const res = await fetch('/api/groups/find-or-create', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: groupName })
-        });
-        if (res.ok) {
-          const newGroup = await res.json();
-          allGroups.push(newGroup);
-          await selectGroupAndSave(newGroup.id, newGroup.name);
-        }
-      } catch (err) {
-        alert('Не удалось добавить группу');
-      }
-    }
-
-    function openGroupSelectModal(canCancel = true) {
-      document.getElementById('btnCloseGroupModal').style.display = canCancel ? 'block' : 'none';
-      document.getElementById('groupSearchInput').value = '';
-      renderGroupsList(allGroups);
-      document.getElementById('groupSelectModal').classList.add('active');
-    }
-
-    function closeGroupSelectModal() {
-      if (currentGroupId) {
-        document.getElementById('groupSelectModal').classList.remove('active');
-      }
-    }
-
-    async function selectGroupAndSave(groupId, groupName) {
-      currentGroupId = groupId;
-      currentGroupName = groupName;
-      localStorage.setItem('user_group_id', groupId);
-      localStorage.setItem('user_group_name', groupName);
-
-      document.getElementById('profGroupName').textContent = groupName;
-      document.getElementById('groupSelectModal').classList.remove('active');
-
-      if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-
-      const user = tg?.initDataUnsafe?.user;
-      const payload = {
-        telegram_id: user?.id || 1235060630,
-        group_id: groupId,
-        username: user?.username || null,
-        full_name: user?.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : 'Студент МАИ'
-      };
-
-      try {
-        await fetch('/api/user/select-group', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-      } catch (err) {
-        console.error('Ошибка сохранения на сервере:', err);
-      }
-
-      await fetchSubjectsForSelects();
-      await renderSchedule();
-      await loadDeadlines();
-    }
-
-    // --- 3. Навигация между табами ---
-    function switchTab(screenId, element) {
-      document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
-      document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
-
-      document.getElementById('screen-' + screenId).classList.add('active');
-      element.classList.add('active');
-      window.scrollTo({ top: 0, behavior: 'instant' });
-
-      if (screenId === 'deadlines') loadDeadlines();
-      if (screenId === 'help') loadHelpFeed();
-      if (screenId === 'profile') loadMyRequests();
-    }
-
-    // --- 4. Календарь ---
-    function openCalendar() {
-      calendarDate = new Date(currentMonday);
-      renderCalendar();
-      document.getElementById('calendarModal').classList.add('active');
-    }
-
-    function closeCalendar() {
-      document.getElementById('calendarModal').classList.remove('active');
-    }
-
-    function shiftMonth(offset) {
-      calendarDate.setMonth(calendarDate.getMonth() + offset);
-      renderCalendar();
-    }
-
-    function renderCalendar() {
-      const year = calendarDate.getFullYear();
-      const month = calendarDate.getMonth();
-      const monthNames = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
-      document.getElementById('calMonthTitle').textContent = `${monthNames[month]} ${year}`;
-
-      const grid = document.getElementById('calGrid');
-      grid.innerHTML = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(h => `<div class="cal-head">${h}</div>`).join('');
-
-      const firstDay = new Date(year, month, 1).getDay();
-      const totalDays = new Date(year, month + 1, 0).getDate();
-      const shift = firstDay === 0 ? 6 : firstDay - 1;
-
-      for (let i = 0; i < shift; i++) {
-        grid.innerHTML += `<div class="cal-cell empty"></div>`;
-      }
-
-      const today = new Date();
-      for (let day = 1; day <= totalDays; day++) {
-        const cellDate = new Date(year, month, day);
-        const isToday = cellDate.toDateString() === today.toDateString();
-
-        const cell = document.createElement('div');
-        cell.className = `cal-cell ${isToday ? 'today' : ''}`;
-        cell.textContent = day;
-        cell.onclick = () => {
-          closeCalendar();
-          currentMonday = getMonday(new Date(year, month, day));
-          renderSchedule(new Date(year, month, day));
-        };
-        grid.appendChild(cell);
-      }
-    }
-
-    // --- 5. Дедлайны ---
-    async function loadDeadlines() {
-      if (!currentGroupId) return;
-      const container = document.getElementById('deadlinesList');
-      try {
-        const res = await fetch(`/api/homework/${currentGroupId}`);
-        const homeworks = await res.json();
-
-        if (homeworks.length === 0) {
-          container.innerHTML = '<div class="status-box">Все дедлайны закрыты 🎉</div>';
-          return;
-        }
-
-        container.innerHTML = homeworks.map(hw => `
-          <div class="deadline-card ${hw.deadline ? 'urgent' : ''}">
-            <div style="display:flex; justify-content:space-between; font-weight:600; font-size:14px;">
-              <span>${hw.subject_name}</span>
-              <span style="color: var(--danger-color); font-size: 12px;">${hw.deadline ? 'до ' + hw.deadline : 'Без срока'}</span>
-            </div>
-            <p style="font-size: 13px; margin-top: 6px;">${hw.text}</p>
-          </div>
-        `).join('');
-      } catch (err) {
-        container.innerHTML = '<div class="status-box">Ошибка загрузки дедлайнов</div>';
-      }
-    }
-
-    // --- 6. Помощь ---
-    async function fetchSubjectsForSelects() {
-      if (!currentGroupId) return;
-      try {
-        const res = await fetch(`/api/subjects/${currentGroupId}`);
-        cachedSubjects = await res.json();
-
-        const filterSelect = document.getElementById('filterSubject');
-        const modalSelect = document.getElementById('reqSubject');
-
-        filterSelect.innerHTML = '<option value="">Все предметы</option>' +
-          cachedSubjects.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
-
-        modalSelect.innerHTML = cachedSubjects.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
-      } catch (e) {
-        console.error('Ошибка загрузки предметов:', e);
-      }
-    }
-
-    async function loadHelpFeed() {
-      const container = document.getElementById('helpRequestsFeed');
-      const course = document.getElementById('filterCourse').value;
-      const subjId = document.getElementById('filterSubject').value;
-
-      const params = new URLSearchParams();
-      if (course) params.append('course', course);
-      if (subjId) params.append('subject_id', subjId);
-
-      try {
-        const res = await fetch(`/api/help-requests?${params.toString()}`);
-        const data = await res.json();
-
-        if (data.length === 0) {
-          container.innerHTML = '<div class="status-box">Открытых запросов пока нет. Создайте первый! 🙌</div>';
-          return;
-        }
-
-        container.innerHTML = data.map(req => `
-          <div class="request-card" onclick="openRespondModal(${JSON.stringify(req).replace(/"/g, '&quot;')})">
-            <div class="request-badges">
-              <span class="badge-course">${req.course} курс</span>
-              <span class="badge-subj">${req.subject_name}</span>
-            </div>
-            <div class="request-topic">${req.topic}</div>
-            <div class="request-desc">${req.description}</div>
-            <div class="request-footer">
-              <span>Автор: ${req.author_name}</span>
-              <span class="help-action-hint">Помочь →</span>
-            </div>
-          </div>
-        `).join('');
-      } catch (err) {
-        container.innerHTML = '<div class="status-box">Не удалось загрузить ленту</div>';
-      }
-    }
-
-    function openRespondModal(req) {
-      selectedRequest = req;
-      document.getElementById('respondModalText').innerHTML =
-        `Вы готовы помочь <b>${req.author_name}</b> по предмету <b>${req.subject_name}</b> с темой: <i>"${req.topic}"</i>?`;
-      document.getElementById('modalRespondHelp').classList.add('active');
-      if (tg?.HapticFeedback) tg.HapticFeedback.impactOccurred('medium');
-    }
-
-    function closeRespondModal() {
-      document.getElementById('modalRespondHelp').classList.remove('active');
-      selectedRequest = null;
-    }
-
-    async function confirmHelpOffer() {
-  if (!selectedRequest) return;
-  const req = selectedRequest;
-
-  // 1. Берем данные текущего пользователя (помощника) из Telegram
-  const tgUser = tg?.initDataUnsafe?.user || {};
-  const helperId = tgUser.id;
-  const helperName = [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || 'Студент';
-  const helperUsername = tgUser.username || null;
-
-  // Текст для копирования (оставляем, это удобно)
-  const msg = `Привет! Готов помочь по "${req.topic}" (${req.subject_name})`;
-  try {
-    await navigator.clipboard.writeText(msg);
-  } catch (e) {}
-
-  try {
-    // 2. Отправляем POST запрос с телом и заголовком авторизации
-    const response = await fetch(`/api/help-requests/${req.id}/take`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        // Если бэкенд требует заголовок initData (задача 5.1), добавляем его:
-        'Authorization': `tma ${tg?.initData || ''}` 
-      },
-      body: JSON.stringify({
-        helper_id: helperId,
-        helper_name: helperName,
-        helper_username: helperUsername
-      })
-    });
-
-    if (!response.ok) {
-      throw new Error(`Ошибка сервера: ${response.status}`);
-    }
-  } catch (e) {
-    console.error("Ошибка при отклике на помощь:", e);
-    alert("Не удалось отправить отклик. Попробуй еще раз.");
-    return;
-  }
-
-  // Закрываем модалку и делаем вибро-отклик
-  closeRespondModal();
-  if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-
-  // 3. Логика перехода в чат
-  if (req.author_username) {
-    // Если у автора есть username, открываем чат
-    const link = `https://t.me/${req.author_username}`;
-    tg ? tg.openTelegramLink(link) : window.open(link);
-  } else {
-    // Если username скрыт — показываем сообщение (как в ТЗ)
-    if (tg) {
-      tg.showAlert("Автор получил уведомление в боте и свяжется с тобой сам.");
-    } else {
-      alert("Автор получил уведомление в боте и свяжется с тобой сам.");
-    }
-  }
-
-  // Обновляем ленту
-  loadHelpFeed();
-}
-    function openCreateHelpModal() {
-      document.getElementById('modalCreateHelp').classList.add('active');
-    }
-
-    function closeCreateHelpModal() {
-      document.getElementById('modalCreateHelp').classList.remove('active');
-    }
-
-    async function submitNewHelpRequest(e) {
-      e.preventDefault();
-      const user = tg?.initDataUnsafe?.user;
-
-      const payload = {
-        author_id: user?.id || 1235060630,
-        author_username: user?.username || null,
-        author_name: user?.first_name || "Студент",
-        course: parseInt(document.getElementById('reqCourse').value),
-        subject_id: parseInt(document.getElementById('reqSubject').value),
-        topic: document.getElementById('reqTopic').value,
-        description: document.getElementById('reqDesc').value
-      };
-
-      try {
-        const res = await fetch('/api/help-requests', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-
-        if (res.ok) {
-          if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-          closeCreateHelpModal();
-          document.getElementById('reqTopic').value = '';
-          document.getElementById('reqDesc').value = '';
-          loadHelpFeed();
-        }
-      } catch (err) {
-        alert('Ошибка публикации запроса');
-      }
-    }
-
-    // --- 7. Профиль ---
-    async function loadMyRequests() {
-      const container = document.getElementById('myRequestsContainer');
-      const userId = tg?.initDataUnsafe?.user?.id || 1235060630;
-
-      try {
-        const res = await fetch(`/api/help-requests/my?user_id=${userId}`);
-        const requests = await res.json();
-
-        if (requests.length === 0) {
-          container.innerHTML = '<div class="status-box">У вас пока нет созданных запросов</div>';
-          return;
-        }
-
-        container.innerHTML = requests.map(req => {
-          let statusLabel = '';
-          let statusClass = '';
-          let controlsHtml = '';
-
-          if (req.status === 'open') {
-            statusLabel = '🔍 В поиске';
-            statusClass = 'status-open';
-            controlsHtml = `
-              <div class="my-request-controls">
-                <button class="btn-control btn-cancel" onclick="changeRequestStatus(${req.id}, 'closed')">Отменить запрос</button>
-              </div>`;
-          } else if (req.status === 'in_progress') {
-            statusLabel = '⏳ В процессе';
-            statusClass = 'status-in_progress';
-            controlsHtml = `
-              <div class="my-request-controls">
-                <button class="btn-control btn-reopen" onclick="changeRequestStatus(${req.id}, 'open')">↩️ Вернуть в поиск</button>
-                <button class="btn-control btn-resolve" onclick="changeRequestStatus(${req.id}, 'closed')">✅ Вопрос решён</button>
-              </div>`;
-          } else if (req.status === 'closed') {
-            statusLabel = '✔️ Закрыт';
-            statusClass = 'status-closed';
-            controlsHtml = `
-              <div class="my-request-controls">
-                <button class="btn-control btn-cancel" onclick="changeRequestStatus(${req.id}, 'open')">Открыть заново</button>
-              </div>`;
-          }
-
-          return `
-            <div class="request-card" style="cursor: default;">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                <span class="badge-subj">${req.subject_name}</span>
-                <span class="status-pill ${statusClass}">${statusLabel}</span>
-              </div>
-              <div class="request-topic">${req.topic}</div>
-              <div class="request-desc" style="-webkit-line-clamp: unset;">${req.description}</div>
-              ${controlsHtml}
-            </div>`;
-        }).join('');
-      } catch (err) {
-        container.innerHTML = '<div class="status-box">Не удалось загрузить ваши запросы</div>';
-      }
-    }
-
-    async function changeRequestStatus(requestId, newStatus) {
-  // Берем ID текущего пользователя (автора заявки) из Telegram
-  const tgUser = tg?.initDataUnsafe?.user || {};
-  const userId = tgUser.id;
-  
-  if (!userId) {
-    if (tg) tg.showAlert("Ошибка: не удалось определить ID пользователя.");
-    return;
-  }
-
-  try {
-    // Отправляем PATCH запрос на сервер
-    const response = await fetch(`/api/help-requests/${requestId}/status`, {
-      method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        // Добавляем заголовок авторизации (как в 4.2)
-        'Authorization': `tma ${tg?.initData || ''}` 
-      },
-      body: JSON.stringify({
-        user_id: userId,
-        status: newStatus
-      })
-    });
-
-    if (!response.ok) {
-      throw new Error(`Ошибка сервера: ${response.status}`);
-    }
-
-    // Успех! Делаем вибро-отклик и обновляем список
-    if (tg?.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-    
-    // Перезагружаем список заявок в профиле, чтобы увидеть новые статусы и кнопки
-    loadMyRequests();
-
-  } catch (e) {
-    console.error("Ошибка при смене статуса:", e);
-    if (tg) tg.showAlert("Не удалось изменить статус заявки. Попробуй еще раз.");
-  }
-}
-
-    // --- 8. Инициализация приложения ---
-    async function initApp() {
-      const user = tg?.initDataUnsafe?.user;
-      const userId = user?.id || 1235060630;
-
-      if (user) {
-        const name = user.first_name + (user.last_name ? ` ${user.last_name}` : '');
-        document.getElementById('profName').textContent = name;
-        document.getElementById('profId').textContent = `ID: ${user.id}`;
-      }
-
-      await loadAllGroupsCatalog();
-
-      if (!currentGroupId) {
-        try {
-          const res = await fetch(`/api/user/${userId}/group`);
-          if (res.ok) {
-            const data = await res.json();
-            if (data.has_group) {
-              currentGroupId = data.group_id;
-              currentGroupName = data.group_name;
-              localStorage.setItem('user_group_id', currentGroupId);
-              localStorage.setItem('user_group_name', currentGroupName);
-            }
-          }
-        } catch (e) {}
-      }
-
-      if (currentGroupId && currentGroupName) {
-        document.getElementById('profGroupName').textContent = currentGroupName;
-        await fetchSubjectsForSelects();
-        await renderSchedule();
-      } else {
-        openGroupSelectModal(false);
-      }
-    }
-
-    initApp();
-  </script>
+        <div id="reqFilesList" class="pending-files"></div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" onclick="closeCreateHelpModal()">Отмена</button>
+          <button type="submit" id="reqSubmitBtn" class="btn btn-primary">Опубликовать</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= МОДАЛКА: НОВЫЙ МАТЕРИАЛ ================= -->
+  <div id="modalCreateMaterial" class="modal-overlay" onclick="closeCreateMaterialModal()">
+    <div class="modal modal-scroll" onclick="event.stopPropagation()">
+      <h3 class="modal-title">Новый материал</h3>
+      <form onsubmit="submitMaterial(event)">
+        <label class="form-label" for="matSubject">Предмет</label>
+        <select id="matSubject" class="field" required></select>
+
+        <label class="form-label" for="matTitle">Название</label>
+        <input type="text" id="matTitle" class="field" maxlength="200" placeholder="Например: Методичка к лабораторным" required>
+
+        <label class="form-label" for="matDesc">Описание <span class="form-note">необязательно</span></label>
+        <textarea id="matDesc" class="field field-area" maxlength="2000" placeholder="Что внутри, для каких занятий"></textarea>
+
+        <label class="form-label">Файлы <span class="form-note" id="matFilesNote"></span></label>
+        <input type="file" id="matFiles" multiple hidden onchange="matPicker.pick(this)">
+        <button type="button" id="matFilesBtn" class="btn btn-ghost btn-block" onclick="document.getElementById('matFiles').click()">
+          📎 Прикрепить файлы
+        </button>
+        <div id="matFilesList" class="pending-files"></div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" onclick="closeCreateMaterialModal()">Отмена</button>
+          <button type="submit" id="matSubmitBtn" class="btn btn-primary">Сохранить</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= МОДАЛКА: ВЕСЬ РЕЙТИНГ ================= -->
+  <div id="modalRating" class="modal-overlay" onclick="closeRatingModal()">
+    <div class="modal modal-scroll" onclick="event.stopPropagation()">
+      <h3 class="modal-title">Рейтинг помощников</h3>
+      <p class="modal-hint">Балл начисляется, когда автор заявки отмечает «Вопрос решён».</p>
+      <div id="ratingFull"></div>
+      <button type="button" class="btn btn-ghost btn-block" onclick="closeRatingModal()">Закрыть</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="/webapp/js/api.js?v=dev"></script>
+  <script src="/webapp/js/app.js?v=dev"></script>
+  <script src="/webapp/js/files.js?v=dev"></script>
+  <script src="/webapp/js/schedule.js?v=dev"></script>
+  <script src="/webapp/js/deadlines.js?v=dev"></script>
+  <script src="/webapp/js/help.js?v=dev"></script>
+  <script src="/webapp/js/materials.js?v=dev"></script>
+  <script src="/webapp/js/profile.js?v=dev"></script>
 </body>
 </html>

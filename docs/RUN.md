@@ -24,13 +24,29 @@ cloudflared tunnel --url http://localhost:8000
 
 ---
 
-## 2. Файл `.env`
+## 2. База данных PostgreSQL
 
-Лежит в корне проекта. Вставь скопированный адрес в `WEBAPP_URL`:
+Нужен установленный PostgreSQL (на Windows — служба `postgresql-x64-18`). Один раз создать пользователя и базу
+(в psql или pgAdmin от имени postgres):
+
+```sql
+CREATE USER mai_journal WITH PASSWORD 'придумай_пароль';
+CREATE DATABASE mai_journal_db OWNER mai_journal;
+```
+
+Таблицы приложение создаёт само при старте. Перенести старые данные из SQLite:
+
+```powershell
+python -m scripts.migrate_sqlite_to_pg --sqlite mai_journal.db
+```
+
+## 3. Файл `.env`
+
+Лежит в корне проекта. Вставь скопированный адрес туннеля в `WEBAPP_URL`:
 
 ```env
 BOT_TOKEN=токен_от_BotFather
-DB_URL=sqlite+aiosqlite:///mai.db
+DB_URL=postgresql+asyncpg://mai_journal:пароль@localhost:5432/mai_journal_db
 OWNER_IDS=1235060630
 WEBAPP_URL=https://что-то-там.trycloudflare.com
 ```
@@ -38,17 +54,18 @@ WEBAPP_URL=https://что-то-там.trycloudflare.com
 | Переменная | Что это |
 |---|---|
 | `BOT_TOKEN` | токен бота от @BotFather (никому не показывать и не коммитить) |
-| `DB_URL` | рабочая база, `mai.db` |
+| `DB_URL` | адрес PostgreSQL: пользователь, пароль, хост, порт, база |
 | `OWNER_IDS` | Telegram ID основателей через запятую, нужны для админ-команд и модерации |
 | `WEBAPP_URL` | HTTPS-адрес туннеля или сервера |
 
 ---
 
-## 3. Окно 2: сервер и бот
+## 4. Окно 2: сервер и бот
 
 ```powershell
 cd C:\mai_journal_bot
 .\venv\Scripts\Activate.ps1
+pip install -r requirements.txt   # один раз и после обновления проекта
 python -m uvicorn main:app --reload
 ```
 

@@ -2,11 +2,13 @@ import logging
 from dataclasses import dataclass
 from sqlalchemy import delete, func, select
 from db.engine import session_maker
-from db.models import Group, Lesson, Subject
+from db.models import Group, Lesson, Student, Subject
 from services.mai_parser import (
+    SemesterFetch,
     fetch_all_groups_from_mai,
     fetch_semester_schedule,
 )
+from services.mai_public import fetch_public_groups, fetch_public_schedule
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +42,8 @@ class SyncResult:
 
 async def sync_mai_groups_catalog() -> int:
     """Безопасно сохраняет каталог всех групп МАИ в базу."""
-    groups_list = await fetch_all_groups_from_mai()
+    # Основной источник — groups.json (один запрос), запасной — страницы mai.ru (десятки запросов)
+    groups_list = await fetch_public_groups() or await fetch_all_groups_from_mai()
     if not groups_list:
         return 0
 
@@ -58,6 +61,16 @@ async def sync_mai_groups_catalog() -> int:
             logger.info(f"Каталог групп актуален (всего: {len(existing_set)}).")
 
     return len(groups_list)
+
+
+async def fetch_group_schedule(group_name: str) -> SemesterFetch:
+    """Расписание группы: сначала JSON-выгрузка public.mai.ru (весь семестр и сессия одним
+    запросом), при недоступности — разбор страниц mai.ru по неделям (без сессии)."""
+    fetched = await fetch_public_schedule(group_name)
+    if fetched.status == "ok" and fetched.lessons:
+        return fetched
+    logger.info("JSON-расписание для %s: %s, пробую страницы mai.ru.", group_name, fetched.status)
+    return await fetch_semester_schedule(group_name)
 
 
 async def _count_lessons(session, group_id: int) -> int:
@@ -80,7 +93,7 @@ async def sync_group_schedule(group_id: int) -> SyncResult:
         logger.info(f"Запуск синхронизации семестра для группы {group.name}...")
 
         try:
-            fetched = await fetch_semester_schedule(group.name)
+            fetched = await fetch_group_schedule(group.name)
         except Exception as e:
             logger.error(f"Не удалось получить расписание для {group.name}: {e}")
             return SyncResult("error", await _count_lessons(session, group.id))
@@ -149,9 +162,15 @@ async def ensure_group_schedule_cached(group_id: int):
 
 
 async def sync_all_groups_nightly():
-    """Ночное фоновое обновление."""
+    """Ночное обновление расписания групп, которыми пользуются: есть студенты или уже
+    загруженное расписание. Весь каталог (~900 групп) не трогаем, чтобы не нагружать mai.ru."""
     async with session_maker() as session:
-        group_ids = (await session.execute(select(Group.id))).scalars().all()
+        with_students = select(Student.group_id).where(Student.group_id.is_not(None))
+        with_lessons = select(Lesson.group_id)
+        group_ids = (
+            await session.execute(select(Group.id).where(Group.id.in_(with_students.union(with_lessons))))
+        ).scalars().all()
+    logger.info("Ночное обновление расписания: %s групп.", len(group_ids))
 
     for g_id in group_ids:
         await sync_group_schedule(g_id)

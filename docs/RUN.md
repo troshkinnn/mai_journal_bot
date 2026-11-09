@@ -49,6 +49,7 @@ WEBAPP_URL=https://что-то-там.trycloudflare.com
 ```powershell
 cd C:\mai_journal_bot
 .\venv\Scripts\Activate.ps1
+pip install -r requirements.txt   # один раз и после обновления проекта
 python -m uvicorn main:app --reload
 ```
 

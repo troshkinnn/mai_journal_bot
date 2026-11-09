@@ -1,0 +1,31 @@
+# Запуск: docker compose up -d --build
+# С временным туннелем Cloudflare: docker compose --profile tunnel up -d --build
+# Подробности: docs/DEPLOY.md
+services:
+  app:
+    build: .
+    container_name: mai-journal
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # База и файлы внутри volume, а не в образе (переопределяют значения из .env)
+      DB_URL: sqlite+aiosqlite:////data/mai.db
+      UPLOAD_DIR: /data/uploads
+    volumes:
+      - mai-data:/data
+    ports:
+      - "8000:8000"
+
+  # Временный HTTPS-туннель для проверки на телефоне. Адрес смотреть в логах:
+  #   docker compose logs tunnel | grep trycloudflare
+  # и вписать его в WEBAPP_URL в .env, затем: docker compose up -d app
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://app:8000
+    depends_on:
+      - app
+
+volumes:
+  mai-data:

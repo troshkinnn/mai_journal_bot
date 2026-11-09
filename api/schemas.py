@@ -140,3 +140,35 @@ class GroupMemberRead(BaseModel):
     full_name: Optional[str] = None
     username: Optional[str] = None
     role: str
+
+
+class MaterialCreate(BaseModel):
+    group_id: int
+    subject_id: int
+    title: str
+    description: Optional[str] = None
+
+
+class MaterialRead(BaseModel):
+    id: int
+    subject_id: int
+    subject_name: Optional[str] = None
+    title: str
+    description: Optional[str] = None
+    created_at: Optional[str] = None
+    attachments: List[AttachmentRead] = []
+
+
+class MyStats(BaseModel):
+    homework_total: int          # заданий в группе
+    homework_done: int           # отмечено выполненными
+    homework_on_time: int        # из них в срок (или без срока)
+    homework_late: int           # отмечены после дедлайна
+    homework_overdue: int        # срок прошёл, не выполнено
+    homework_active: int         # срок не наступил, не выполнено
+    productivity: Optional[int]  # % заданий, сданных в срок, от тех, что уже нужно было сдать
+    helped: int                  # помог решить вопросов
+    asked: int                   # создано заявок
+    solved_for_me: int           # моих вопросов решено
+    exams_left: int
+    next_exam: Optional[LessonRead] = None

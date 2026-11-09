@@ -55,7 +55,11 @@ MISSING_COLUMNS = {
         "helper_id": "BIGINT",
         "helper_name": "VARCHAR(256)",
         "helper_username": "VARCHAR(64)",
+        "taken_at": "TIMESTAMP",
+        "followup_at": "TIMESTAMP",
+        "author_hidden": "BOOLEAN NOT NULL DEFAULT FALSE",
     },
+    "attachments": {"material_id": "INTEGER REFERENCES materials(id) ON DELETE CASCADE"},
 }
 
 

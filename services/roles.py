@@ -153,6 +153,11 @@ async def notify_role_assigned(bot, assignment: RoleAssignment) -> bool:
         return False
     from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
+    from services.bot_commands import set_user_menu
+
+    # /set_role и /roles в меню «/» — только тем, кто может назначать роли
+    await set_user_menu(bot, assignment.telegram_id, assignment.role in ("starosta", "curator"))
+
     markup = None
     if config.webapp_url.startswith("https://"):
         markup = InlineKeyboardMarkup(inline_keyboard=[[

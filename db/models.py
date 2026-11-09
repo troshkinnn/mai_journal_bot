@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     Column,
     DateTime,
     ForeignKey,
@@ -113,15 +114,15 @@ class HomeworkDone(Base):
 
 
 class Attachment(Base):
-    """Файл к заданию или к заявке взаимопомощи. Сам файл лежит в config.upload_dir под именем stored_name.
-
-    Заполнено ровно одно из полей homework_id / help_request_id.
+    """Файл к заданию, заявке взаимопомощи или методичке. Сам файл лежит в config.upload_dir
+    под именем stored_name. Заполнено ровно одно из полей homework_id / help_request_id / material_id.
     """
     __tablename__ = "attachments"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     homework_id = Column(Integer, ForeignKey("homeworks.id", ondelete="CASCADE"), nullable=True, index=True)
     help_request_id = Column(Integer, ForeignKey("help_requests.id", ondelete="CASCADE"), nullable=True, index=True)
+    material_id = Column(Integer, ForeignKey("materials.id", ondelete="CASCADE"), nullable=True, index=True)
     # Случайное имя файла на диске, оно же часть ссылки на скачивание (не угадывается)
     stored_name = Column(String(64), unique=True, nullable=False)
     filename = Column(String(255), nullable=False)      # исходное имя для пользователя
@@ -132,6 +133,28 @@ class Attachment(Base):
 
     homework = relationship("Homework", back_populates="attachments")
     help_request = relationship("HelpRequest", back_populates="attachments")
+    material = relationship("Material", back_populates="attachments")
+
+
+class Material(Base):
+    """Методический материал по предмету: название, описание и файлы (pdf, djvu, docx...)."""
+    __tablename__ = "materials"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    group_id = Column(Integer, ForeignKey("groups.id", ondelete="CASCADE"), nullable=False, index=True)
+    subject_id = Column(Integer, ForeignKey("subjects.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(String(200), nullable=False)
+    description = Column(Text, nullable=True)
+    uploaded_by = Column(BigInteger, nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+
+    subject = relationship("Subject")
+    attachments = relationship(
+        "Attachment",
+        back_populates="material",
+        cascade="all, delete-orphan",
+        order_by="Attachment.id",
+    )
 
 
 class HelpRequest(Base):
@@ -152,6 +175,11 @@ class HelpRequest(Base):
     # Имя и username помощника на момент отклика: для профиля автора и рейтинга помощников
     helper_name = Column(String(256), nullable=True)
     helper_username = Column(String(64), nullable=True)
+    # Когда откликнулись и когда бот спросит автора «Помогли решить вопрос?» (None — не спрашивать)
+    taken_at = Column(DateTime, nullable=True)
+    followup_at = Column(DateTime, nullable=True, index=True)
+    # Автор убрал заявку из своего списка (в рейтинге решённая заявка всё равно учитывается)
+    author_hidden = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, default=utcnow)
 
     subject = relationship("Subject", back_populates="help_requests")

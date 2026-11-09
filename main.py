@@ -12,6 +12,7 @@ from aiogram.types import MenuButtonWebApp, WebAppInfo
 from aiogram.fsm.storage.memory import MemoryStorage
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
@@ -22,7 +23,9 @@ from config import config
 from db.engine import create_db, session_maker
 from handlers import routers as bot_routers
 from middlewares.db import DataBaseSession
+from services.bot_commands import setup_bot_commands
 from services.deadline_reminders import REMINDER_HOUR, send_deadline_reminders
+from services.help_followup import FOLLOWUP_CHECK_MINUTES, send_help_followups
 from services.schedule_sync import sync_all_groups_nightly, sync_mai_groups_catalog
 
 logging.basicConfig(level=logging.INFO)
@@ -66,6 +69,7 @@ async def run_bot() -> None:
         try:
             await bot.delete_webhook(drop_pending_updates=True)
             await setup_menu_button()
+            await setup_bot_commands(bot)
             logger.info("Telegram-бот запущен (polling).")
             # handle_signals=False: сигналы остаются за uvicorn
             await dp.start_polling(bot, handle_signals=False, close_bot_session=False)
@@ -115,8 +119,16 @@ async def lifespan(app: FastAPI):
         id="deadline_reminders",
         replace_existing=True,
     )
+    # Вопрос автору заявки «Помогли решить вопрос?» через HELP_FOLLOWUP_HOURS после отклика
+    scheduler.add_job(
+        send_help_followups,
+        trigger=IntervalTrigger(minutes=FOLLOWUP_CHECK_MINUTES),
+        args=[bot, session_maker],
+        id="help_followups",
+        replace_existing=True,
+    )
     scheduler.start()
-    logger.info("🕒 Планировщик ночного обновления расписания запущен.")
+    logger.info("🕒 Планировщик запущен: расписание ночью, напоминания о дедлайнах, вопросы по заявкам.")
 
     yield
 

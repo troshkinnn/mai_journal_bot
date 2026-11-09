@@ -26,6 +26,9 @@ from api.schemas import (
     HomeworkCreate,
     HomeworkRead,
     LessonRead,
+    MaterialCreate,
+    MaterialRead,
+    MyStats,
     RoleAssign,
     StatusUpdate,
     SubjectRead,
@@ -43,12 +46,15 @@ from db.models import (
     Homework,
     HomeworkDone,
     Lesson,
+    Material,
     Student,
     Subject,
+    utcnow,
 )
 from services import attachments as att
+from services import help_lifecycle
+from services import stats as stats_service
 from services.mai_parser import normalize_group_name
-from services.help_notifications import schedule_status_notification
 from services.roles import ROLE_RANK, RoleError, assign_role, assignable_roles, notify_role_assigned
 from services.moderation import schedule_owner_notification
 from services.schedule_sync import (
@@ -77,15 +83,9 @@ MAX_HELP_DESCRIPTION = 3000
 SYNC_COOLDOWN = 60
 _last_sync: dict[int, float] = {}
 
-# Статусы заявки: open -> in_progress (отклик), дальше автор может перевести заявку
-# в open (вернуть в поиск), closed (решён) или cancelled (отменена). removed ставит только модератор.
-HELP_STATUS_OPEN = "open"
-HELP_STATUS_IN_PROGRESS = "in_progress"
-ALLOWED_TRANSITIONS = {
-    "open": {"closed", "cancelled"},
-    "in_progress": {"open", "closed", "cancelled"},
-}
-AUTHOR_TARGET_STATUSES = {"open", "closed", "cancelled"}
+# Статусы и переходы заявки — services/help_lifecycle.py
+HELP_STATUS_OPEN = help_lifecycle.OPEN
+HELP_STATUS_IN_PROGRESS = help_lifecycle.IN_PROGRESS
 
 
 async def get_db_session():
@@ -670,6 +670,9 @@ async def delete_attachment(
     if a.homework_id is not None:
         _, group_id = await _get_homework_with_group(session, a.homework_id)
         await _require_representative(session, user.id, group_id, "Удалять файлы")
+    elif a.material_id is not None:
+        material = await session.get(Material, a.material_id)
+        await _require_representative(session, user.id, material.group_id, "Удалять файлы")
     else:
         req = await session.get(HelpRequest, a.help_request_id)
         if not (is_bot_owner(user.id) or (req and req.author_id == user.id)):
@@ -800,7 +803,7 @@ async def get_my_help_requests(
         select(HelpRequest, Subject.name.label("subject_name"))
         .outerjoin(Subject, HelpRequest.subject_id == Subject.id)
         .options(selectinload(HelpRequest.attachments))
-        .where(HelpRequest.author_id == user.id)
+        .where(HelpRequest.author_id == user.id, HelpRequest.author_hidden.is_(False))
         .order_by(HelpRequest.created_at.desc())
     )
     rows = (await session.execute(stmt)).all()
@@ -939,6 +942,8 @@ async def take_help_request(
         .where(HelpRequest.id == request_id, HelpRequest.status == HELP_STATUS_OPEN)
         .values(
             status=HELP_STATUS_IN_PROGRESS,
+            taken_at=utcnow(),
+            followup_at=help_lifecycle.followup_time(),
             helper_id=user.id,
             helper_name=helper_name,
             helper_username=helper_username,
@@ -980,60 +985,153 @@ async def update_request_status(
     """Автор переводит свою заявку: «решён» (closed), «вернуть в поиск» (open), «отменить» (cancelled).
 
     «Вопрос решён» у взятой заявки даёт помощнику +1 в рейтинге (GET /api/help/rating).
+    Правила переходов — services/help_lifecycle.py (те же, что у кнопок бота).
     """
     if body.user_id is not None and body.user_id != user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Нельзя менять заявку от имени другого пользователя")
+    try:
+        change = await help_lifecycle.change_status(
+            session, request_id, user.id, body.status, getattr(request.app.state, "bot", None)
+        )
+    except help_lifecycle.HelpError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+    return {"status": "ok", "new_status": change.new_status}
 
-    # Скрывать заявки могут только модераторы (через бота)
-    if body.status == HELP_STATUS_REMOVED or body.status not in AUTHOR_TARGET_STATUSES:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Недопустимый статус")
 
-    prev = (
+@router.delete("/help-requests/{request_id}")
+async def hide_help_request(
+    request_id: int,
+    request: Request,
+    user: CurrentUser,
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Автор убирает свою заявку: открытая или взятая отменяется (помощнику приходит уведомление),
+    заявка пропадает из «Моих заявок», файлы удаляются. Решённая остаётся в рейтинге помощника."""
+    try:
+        final_status = await help_lifecycle.hide_request(
+            session, request_id, user.id, getattr(request.app.state, "bot", None)
+        )
+    except help_lifecycle.HelpError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+    return {"status": "ok", "final_status": final_status}
+
+
+# ================= МЕТОДИЧЕСКИЕ МАТЕРИАЛЫ =================
+
+def _material_read(m: Material, subject_name: Optional[str]) -> MaterialRead:
+    return MaterialRead(
+        id=m.id,
+        subject_id=m.subject_id,
+        subject_name=subject_name,
+        title=m.title,
+        description=m.description,
+        created_at=m.created_at.strftime("%Y-%m-%d") if m.created_at else None,
+        attachments=[_attachment_read(a) for a in m.attachments],
+    )
+
+
+async def _get_material(session: AsyncSession, material_id: int) -> Material:
+    m = (
         await session.execute(
-            select(HelpRequest.author_id, HelpRequest.status, HelpRequest.helper_id, HelpRequest.topic).where(
-                HelpRequest.id == request_id
-            )
+            select(Material).options(selectinload(Material.attachments)).where(Material.id == material_id)
         )
-    ).first()
-    if not prev:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Заявка не найдена")
-    if prev.author_id != user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Менять статус может только автор заявки")
-    if prev.status == HELP_STATUS_REMOVED:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Заявка скрыта модератором")
-    if body.status not in ALLOWED_TRANSITIONS.get(prev.status, set()):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Нельзя перевести заявку из статуса «{prev.status}» в «{body.status}»",
-        )
+    ).scalar_one_or_none()
+    if not m:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Материал не найден")
+    return m
 
-    new_values = {"status": body.status}
-    if body.status == HELP_STATUS_OPEN:
-        # заявка вернулась в поиск, помощник сбрасывается
-        new_values.update(helper_id=None, helper_name=None, helper_username=None)
 
-    # Условие по текущему статусу: если заявку успели изменить параллельно, обновление не пройдёт
-    res = await session.execute(
-        update(HelpRequest)
-        .where(
-            HelpRequest.id == request_id,
-            HelpRequest.author_id == user.id,
-            HelpRequest.status == prev.status,
-        )
-        .values(**new_values)
+@router.get("/materials/{group_id}", response_model=List[MaterialRead])
+async def get_materials(
+    group_id: int,
+    subject_id: Optional[int] = None,
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Методички группы (новые сверху), можно отфильтровать по предмету."""
+    stmt = (
+        select(Material, Subject.name)
+        .join(Subject, Material.subject_id == Subject.id)
+        .options(selectinload(Material.attachments))
+        .where(Material.group_id == group_id)
+        .order_by(Subject.name, Material.created_at.desc(), Material.id.desc())
     )
+    if subject_id:
+        stmt = stmt.where(Material.subject_id == subject_id)
+    return [_material_read(m, name) for m, name in (await session.execute(stmt)).all()]
+
+
+@router.post("/materials", response_model=MaterialRead)
+async def create_material(
+    data: MaterialCreate,
+    user: CurrentUser,
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Добавить материал (файлы — отдельными запросами). Староста, заместитель, куратор, основатели."""
+    title = (data.title or "").strip()
+    description = (data.description or "").strip() or None
+    if not title:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Укажите название материала")
+    if len(title) > 200 or (description and len(description) > 2000):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Название до 200 символов, описание до 2000")
+    _check_text(title, description)
+    subject = await session.get(Subject, data.subject_id)
+    if not subject:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Дисциплина не найдена")
+    if subject.group_id != data.group_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Дисциплина не относится к этой группе")
+    await _require_representative(session, user.id, data.group_id, "Добавлять материалы")
+
+    m = Material(group_id=data.group_id, subject_id=subject.id, title=title, description=description, uploaded_by=user.id)
+    session.add(m)
     await session.commit()
-    if res.rowcount == 0:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Статус заявки уже изменился, обновите страницу")
+    subject_name = subject.name
+    return _material_read(await _get_material(session, m.id), subject_name)
 
-    schedule_status_notification(
-        getattr(request.app.state, "bot", None),
-        old_status=prev.status,
-        new_status=body.status,
-        helper_id=prev.helper_id,
-        topic=prev.topic,
+
+@router.post("/materials/{material_id}/attachments", response_model=AttachmentRead)
+async def upload_material_attachment(
+    material_id: int,
+    user: CurrentUser,
+    file: UploadFile = File(...),
+    session: AsyncSession = Depends(get_db_session),
+):
+    m = await _get_material(session, material_id)
+    await _require_representative(session, user.id, m.group_id, "Добавлять материалы")
+    return await _store_attachment(
+        session, file, user.id, att.MAX_SIZE_PRIVILEGED, len(m.attachments), material_id=material_id
     )
-    return {"status": "ok", "new_status": body.status}
+
+
+@router.delete("/materials/{material_id}")
+async def delete_material(
+    material_id: int,
+    user: CurrentUser,
+    session: AsyncSession = Depends(get_db_session),
+):
+    m = await _get_material(session, material_id)
+    await _require_representative(session, user.id, m.group_id, "Удалять материалы")
+    stored = [a.stored_name for a in m.attachments]
+    await session.execute(delete(Attachment).where(Attachment.material_id == material_id))
+    await session.execute(delete(Material).where(Material.id == material_id))
+    await session.commit()
+    att.remove_files(stored)
+    return {"status": "ok"}
+
+
+# ================= ЭКЗАМЕНЫ И СТАТИСТИКА =================
+
+@router.get("/exams/{group_id}", response_model=List[LessonRead])
+async def get_upcoming_exams(group_id: int, session: AsyncSession = Depends(get_db_session)):
+    """Ближайшие экзамены, зачёты и консультации группы (с сегодняшнего дня)."""
+    return await stats_service.upcoming_session(session, group_id)
+
+
+@router.get("/me/stats", response_model=MyStats)
+async def get_my_stats(user: CurrentUser, session: AsyncSession = Depends(get_db_session)):
+    """Личная статистика: задания группы (выполнено, в срок, просрочено), помощь, ближайший экзамен."""
+    data = (await stats_service.compute_stats(session, user.id)).as_dict()
+    exam = data.pop("next_exam")
+    return MyStats(**data, next_exam=LessonRead.model_validate(exam) if exam else None)
 
 
 routes = router
